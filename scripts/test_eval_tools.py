@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Offline checks for the evaluation tooling: synthetic DBs and a mock server, no model."""
+import http.server
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from eval_common import Calls, open_db, ungrounded, v2_request  # noqa: E402
+
+# --- grounding heuristic ---
+assert ungrounded('Engine 1 on scene at 16 Shepherd Ave.', ['Engine 1 on scene', 'smoke detector, 16 Shepherd Ave']) == []
+assert ungrounded('Engine 1 on scene at 18 Shepherd Ave.', ['Engine 1 on scene', '16 Shepherd Ave']) == ['18']
+assert ungrounded('Car 12 at the Dollar Tree.', ['Car 12 out at Burger King']) == ['Dollar', 'Tree']
+assert ungrounded('Dispatch advises Patient has chest pain.', ['Fire alarm to Rescue 3, chest pain']) == []
+assert ungrounded('Traffic stop at 42 Kelly Road.', ['42, Kelly Road, Mass']) == []
+assert ungrounded(None, ['x']) == []
+print('PASS: summary grounding heuristic')
+
+work = tempfile.TemporaryDirectory()
+root = Path(work.name)
+
+
+def make_db(path, modern):
+    db = sqlite3.connect(path)
+    extra = ', speakerChain TEXT' if modern else ''
+    db.execute(f'CREATE TABLE transmissions (id TEXT PRIMARY KEY, timestamp DATETIME, frequency REAL, alphaTag TEXT, '
+               f'description TEXT, transcription TEXT, sourceID INTEGER, targetID INTEGER{extra})')
+    rows = [
+        ('d1', '2026-11-28T14:01:00Z', 'Fire alarm to Engine 1, smoke detector at 16 Shepherd Ave.', 1),
+        ('a1', '2026-11-28T14:01:20Z', 'Engine 1, copy.', 1201),
+        ('f1', '2026-11-28T14:05:00Z', 'Engine 1 on scene, nothing showing.', 1201),
+        ('n1', '2026-11-28T14:06:00Z', 'Fire alarm to Rescue 3, chest pain at 42 Main Street.', 1),
+        ('c1', '2026-11-28T14:06:30Z', 'Rescue 3, copy.', 1303),
+        ('old', '2026-11-28T13:00:00Z', 'Engine 2 in quarters.', 1202),  # outside the 15-minute window
+    ]
+    for call_id, ts, text, src in rows:
+        values = (call_id, ts, 154.25, 'Salem Fire', 'Fire dispatch', text, src, 3)
+        if modern:
+            db.execute('INSERT INTO transmissions VALUES (?,?,?,?,?,?,?,?,?)', (*values, str(src)))
+        else:
+            db.execute('INSERT INTO transmissions VALUES (?,?,?,?,?,?,?,?)', values)
+    if modern:
+        db.execute('CREATE TABLE aliases (id INTEGER PRIMARY KEY, kind TEXT, value INTEGER, name TEXT, alphaTag TEXT, frequency REAL)')
+        db.executemany('INSERT INTO aliases (kind, value, name, alphaTag, frequency) VALUES (?,?,?,?,?)',
+                       [('SRC', 1201, 'Engine 1', 'Salem Fire', 154.25), ('SRC', 1, 'Dispatch', 'Salem Fire', 154.25),
+                        ('TG', 3, 'Fire Dispatch', 'Salem Fire', 154.25)])
+        db.execute('CREATE TABLE transmission_insights (transmissionId TEXT PRIMARY KEY, analyzedAt TEXT, isIncident INTEGER, '
+                   'callType TEXT, service TEXT, summary TEXT, incidentStatus TEXT, address TEXT, placeName TEXT, '
+                   'crossStreet TEXT, city TEXT, state TEXT, matchedAddress TEXT, lat REAL, lon REAL, incidentId TEXT, relatedCallId TEXT)')
+        for call_id, incident, call_type, address, related in [
+                ('d1', 1, 'alarm', '16 Shepherd Ave', None), ('a1', 0, None, None, None),
+                ('f1', 1, 'alarm', '16 Shepherd Ave', 'd1'), ('n1', 1, 'medical', '42 Main Street', None),
+                ('c1', 0, None, None, None)]:
+            db.execute('INSERT INTO transmission_insights (transmissionId, analyzedAt, isIncident, callType, summary, address, '
+                       'incidentId, relatedCallId) VALUES (?,?,?,?,?,?,?,?)',
+                       (call_id, 'x', incident, call_type, f'{call_type} summary' if call_type else None, address,
+                        'd1' if call_id in ('d1', 'f1') else call_id if incident else None, related))
+    db.commit()
+    db.close()
+
+
+modern, legacy = root / 'modern.db', root / 'legacy.db'
+make_db(modern, True)
+make_db(legacy, False)
+
+# --- request building ---
+calls = Calls(open_db(modern))
+assert [c['id'] for c in calls.earlier(calls.get('f1'))] == ['d1', 'a1']
+body = v2_request(calls, 'f1', ['d1', 'a1'], 'fire')
+assert body['transmission'] == {'text': 'Engine 1 on scene, nothing showing.', 'timestamp': '2026-11-28T14:05:00Z',
+                                'sourceId': 1201, 'sourceAlias': 'Engine 1', 'talkgroupId': 3,
+                                'talkgroupAlias': 'Fire Dispatch', 'speakerChain': '1201'}
+assert [h['id'] for h in body['history']] == ['d1', 'a1']
+assert body['history'][0]['callType'] == 'alarm' and body['history'][0]['sourceAlias'] == 'Dispatch'
+assert 'callType' not in body['history'][1]
+old = Calls(open_db(legacy))
+legacy_body = v2_request(old, 'f1', ['d1', 'a1'], 'fire')
+assert 'speakerChain' not in legacy_body['transmission'] and 'sourceAlias' not in legacy_body['transmission']
+print('PASS: v2 request building, aliases, window, and older database schemas')
+
+# --- case builder ---
+draft = root / 'draft.json'
+out = subprocess.run([sys.executable, str(HERE / 'build_sequence_cases.py'), str(modern), str(draft),
+                      '--count', '10', '--holdout', '1'], capture_output=True, text=True, check=True).stdout
+cases = {c['current']: c for c in json.loads(draft.read_text())}
+assert cases['f1']['kind'] == 'follow_up' and cases['f1']['relatedCallId'] == 'd1', cases['f1']
+assert cases['f1']['locationSource'] == 'history' and cases['f1']['callType'] == 'alarm'
+assert cases['c1']['callType'] is None and cases['c1']['kind'] == 'chatter_after_incident'
+assert cases['n1']['locationSource'] == 'transmission' and cases['n1']['relatedCallId'] is None
+assert all(not c['reviewed'] for c in cases.values()) and len(cases) == 4
+assert sum(c['split'] == 'holdout' for c in cases.values()) == 1, 'a small set holds out at most a quarter'
+assert 'old' not in cases and 'd1' not in cases  # no earlier call within the window
+review = draft.with_suffix('.review.md').read_text()
+assert 'Engine 1 on scene, nothing showing.' in review and 'Proposed' in out
+assert 'on scene' not in draft.read_text(), 'labels file must not contain transcripts'
+# Older schema without insights still proposes sequences, with null labels.
+subprocess.run([sys.executable, str(HERE / 'build_sequence_cases.py'), str(legacy), str(root / 'legacy.json')],
+               capture_output=True, text=True, check=True)
+assert json.loads((root / 'legacy.json').read_text())
+print('PASS: sequence case builder (kinds, labels from insights, split, transcript-free labels, old schema)')
+
+# --- evaluator against a mock server ---
+answers = {
+    'Engine 1 on scene, nothing showing.': {'callType': 'alarm', 'service': 'fire', 'incidentStatus': 'on_scene',
+        'summary': 'Engine 1 on scene at 16 Shepherd Ave; nothing showing.', 'relatedCallId': 'd1',
+        'locationSource': 'history', 'location': {'address': '16 Shepherd Ave'}},
+    'Fire alarm to Rescue 3, chest pain at 42 Main Street.': {'callType': 'medical', 'service': 'fire',
+        'incidentStatus': None, 'summary': 'Chest pain at 44 Main Street.', 'relatedCallId': None,
+        'locationSource': 'transmission', 'location': {'address': '42 Main Street'}},
+    'Rescue 3, copy.': {},
+}
+
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/v2/transmission':
+            result = answers[body['transmission']['text']]
+        else:
+            result = {k: v for k, v in answers.get(body['text'], {}).items() if k not in ('relatedCallId', 'locationSource')}
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Mock)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{server.server_port}'
+labels = [dict(cases[i], reviewed=True) for i in ('f1', 'n1', 'c1')]
+labels[0]['summaryMustMention'] = ['Shepherd']
+labels_path = root / 'labels.json'
+labels_path.write_text(json.dumps(labels))
+evaluate = [sys.executable, str(HERE / 'evaluate_transmissions.py')]
+run = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'r.json')],
+                     capture_output=True, text=True)
+report = {r['current']: r for r in json.loads((root / 'r.json').read_text())}
+assert run.returncode == 1, run.stdout + run.stderr  # n1's summary invents "44"
+assert report['f1']['passed'] and report['c1']['passed'], report
+assert not report['n1']['checks']['grounded'] and report['n1']['ungrounded'] == ['44']
+assert report['n1']['checks']['callType'] and report['n1']['checks']['locationSource']
+assert 'relatedCallId' in run.stdout and '2/3 manually labeled cases passed' in run.stdout, run.stdout
+# Unreviewed drafts are skipped by default.
+labels_path.write_text(json.dumps([dict(labels[0], reviewed=False)]))
+skipped = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'r2.json')],
+                         capture_output=True, text=True)
+assert skipped.returncode != 0 and 'No cases to evaluate' in skipped.stderr, skipped
+# v1 mode keeps its interface.
+v1_cases = root / 'v1.json'
+v1_cases.write_text(json.dumps([{'id': 'f1', 'callType': 'alarm', 'split': 'development'},
+                                {'id': 'c1', 'callType': None, 'split': 'holdout'}]))
+v1 = subprocess.run([*evaluate, '--cases', str(v1_cases), str(modern), url, str(root / 'r3.json')],
+                    capture_output=True, text=True)
+assert v1.returncode == 0 and '2/2 manually labeled cases passed' in v1.stdout, v1.stdout + v1.stderr
+server.shutdown()
+print('PASS: evaluator v1/v2 scoring, grounding failures, draft skipping, and exit codes')

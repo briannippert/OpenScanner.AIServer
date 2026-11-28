@@ -1,0 +1,175 @@
+"""Shared helpers for the transmission evaluation scripts.
+
+Reads an OpenScanner database read-only. Older backups may lack newer columns
+(speakerChain, incidentId, relatedCallId) or the insights/aliases tables, so every
+query checks what exists first.
+"""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import re
+import sqlite3
+
+# Matches IncidentGrouping.Window in OpenScanner and the v2 limits in the server.
+WINDOW = timedelta(minutes=15)
+MAX_HISTORY = 10
+MAX_TEXT = 2000
+MAX_HISTORY_TEXT = 6000
+
+FIRE_WORDS = re.compile(r'\b(fire|fd|ems|rescue|engine|ladder|medic|ambulance)\b', re.I)
+POLICE_WORDS = re.compile(r'\b(pd|police|law|sheriff|trooper|patrol)\b', re.I)
+
+
+def open_db(path):
+    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def columns(db, table):
+    return {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+
+
+def parse_time(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def iso(value):
+    parsed = parse_time(value)
+    return parsed.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z') if parsed else None
+
+
+def service_hint(alpha_tag, description):
+    """Same rule as OpenScanner's IncidentAnalysisService.ServiceHint."""
+    text = f'{alpha_tag or ""} {description or ""}'
+    fire, police = bool(FIRE_WORDS.search(text)), bool(POLICE_WORDS.search(text))
+    if fire == police:
+        return None
+    return 'fire' if fire else 'police'
+
+
+class Calls:
+    """Read-only access to transmissions, their stored insights and radio aliases."""
+
+    def __init__(self, db):
+        self.db = db
+        self.tx_cols = columns(db, 'transmissions')
+        self.insight_cols = columns(db, 'transmission_insights')
+        self.has_aliases = bool(columns(db, 'aliases'))
+
+    def _select(self):
+        wanted = ['id', 'timestamp', 'frequency', 'alphaTag', 'description', 'transcription',
+                  'sourceID', 'targetID', 'speakerChain']
+        return ', '.join(c if c in self.tx_cols else f'NULL AS {c}' for c in wanted)
+
+    def get(self, call_id):
+        row = self.db.execute(f'SELECT {self._select()} FROM transmissions WHERE id=?', (call_id,)).fetchone()
+        if row is None:
+            raise ValueError('Missing transmission: ' + call_id)
+        return dict(row)
+
+    def insight(self, call_id):
+        if not self.insight_cols:
+            return {}
+        row = self.db.execute('SELECT * FROM transmission_insights WHERE transmissionId=?', (call_id,)).fetchone()
+        return dict(row) if row else {}
+
+    def earlier(self, call, limit=MAX_HISTORY):
+        """Earlier transcribed calls on the same channel within WINDOW, oldest first."""
+        at = parse_time(call['timestamp'])
+        if at is None:
+            return []
+        rows = self.db.execute(
+            f'SELECT {self._select()} FROM transmissions WHERE alphaTag IS ? AND ABS(frequency - ?) < 0.0005 '
+            "AND id != ? AND transcription IS NOT NULL AND TRIM(transcription) != '' "
+            'ORDER BY timestamp DESC LIMIT 200',
+            (call['alphaTag'], call['frequency'] or 0, call['id'])).fetchall()
+        result = []
+        for row in rows:
+            t = parse_time(row['timestamp'])
+            if t is not None and at - WINDOW <= t <= at:
+                result.append(dict(row))
+            if len(result) == limit:
+                break
+        return list(reversed(result))
+
+    def aliases(self, call):
+        if not self.has_aliases:
+            return {}
+        rows = self.db.execute('SELECT kind, value, name FROM aliases WHERE alphaTag IS ? AND ABS(frequency - ?) < 0.0005',
+                               (call['alphaTag'], call['frequency'] or 0))
+        return {(r['kind'], r['value']): r['name'] for r in rows}
+
+
+def _identity(call, names):
+    return {k: v for k, v in {
+        'text': (call['transcription'] or '').strip()[:MAX_TEXT],
+        'timestamp': iso(call['timestamp']),
+        'sourceId': call['sourceID'],
+        'sourceAlias': names.get(('SRC', call['sourceID'])),
+        'talkgroupId': call['targetID'],
+        'talkgroupAlias': names.get(('TG', call['targetID'])),
+        'speakerChain': call['speakerChain'],
+    }.items() if v is not None}
+
+
+def v2_request(calls, current_id, history_ids, service, default_city=None, default_state=None):
+    """Builds a /v2/transmission body the way OpenScanner is expected to."""
+    current = calls.get(current_id)
+    names = calls.aliases(current)
+    history, total = [], 0
+    # Keep the newest calls when the combined history text would exceed the server limit.
+    for call_id in reversed(history_ids):
+        call = calls.get(call_id)
+        item = _identity(call, names) | {'id': call_id}
+        if not item.get('text'):
+            continue
+        if total + len(item['text']) > MAX_HISTORY_TEXT or len(history) == MAX_HISTORY:
+            break
+        total += len(item['text'])
+        insight = calls.insight(call_id)
+        if insight.get('callType'):
+            item['callType'] = insight['callType']
+        if insight.get('summary'):
+            item['summary'] = insight['summary'][:500]
+        history.append(item)
+    body = {'transmission': _identity(current, names), 'history': list(reversed(history)), 'service': service}
+    if default_city:
+        body['defaultCity'] = default_city
+    if default_state:
+        body['defaultState'] = default_state
+    return body
+
+
+# Words a summary may use without the transmission saying them: generic dispatch vocabulary
+# and the "Fire alarm" -> Dispatch rewrite the server applies.
+GENERIC = {'dispatch', 'dispatcher', 'patient', 'traffic', 'stop', 'unit', 'units', 'caller', 'incident',
+           'call', 'update', 'report', 'reports', 'alarm', 'fire', 'medical', 'police', 'companies'}
+_SENTENCE_START = re.compile(r'(?:^|[.!?;:]\s+)([A-Z][a-z]+)')
+
+
+def ungrounded(summary, sources):
+    """
+    Numbers and proper-noun-like words in the summary that appear in none of the source
+    texts (the transmission, the related call, and radio alias names). A heuristic, not a
+    proof: it catches invented addresses, unit numbers and names, not paraphrase errors.
+    """
+    if not summary:
+        return []
+    haystack = ' '.join(s for s in sources if s).lower()
+    starts = {m.group(1) for m in _SENTENCE_START.finditer(summary)}
+    missing = []
+    for number in re.findall(r'\d+', summary):
+        if not re.search(r'(?<!\d)' + number + r'(?!\d)', haystack):
+            missing.append(number)
+    for word in re.findall(r'\b[A-Z][A-Za-z]+\b', summary):
+        if word in starts or word.lower() in GENERIC:
+            continue
+        if not re.search(r'\b' + re.escape(word.lower()) + r'\b', haystack):
+            missing.append(word)
+    return sorted(set(missing))
