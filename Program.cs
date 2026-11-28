@@ -289,6 +289,43 @@ app.MapPost("/transmission", async (TransmissionRequest request, AddressExtracto
 .Produces<TransmissionResponse>()
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 
+app.MapPost("/v2/transmission", async (TransmissionV2Request request, AddressExtractor extractor,
+    TransmissionAnalyzer analyzer, HttpContext context, ILogger<Program> logger) =>
+{
+    if (TransmissionV2Validation.Validate(request, extractor.MaxTextLength, out var history) is { } error)
+        return Results.BadRequest(new ApiError(error));
+    var service = LocationDefaults.NormalizeService(request.Service);
+    if (!LocationDefaults.ValidService(service))
+        return Results.BadRequest(new ApiError(LocationDefaults.ServiceError));
+    if (!LocationDefaults.Valid(request.DefaultCity, request.DefaultState))
+        return Results.BadRequest(new ApiError(LocationDefaults.Error));
+    try
+    {
+        var result = await analyzer.AnalyzeWithContextAsync(request.Transmission!, history, service,
+            request.DefaultCity, request.DefaultState, context.RequestAborted);
+        return result is null ? Results.Ok(new EmptyTransmissionResponse()) : Results.Ok(result);
+    }
+    catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new ApiError("Transmission extraction timed out."), statusCode: 504);
+    }
+    catch (HttpRequestException ex)
+    {
+        logger.LogWarning(ex, "Transmission model unavailable");
+        return Results.Json(new ApiError("Transmission model unavailable. Check Ollama and the configured model."), statusCode: 503);
+    }
+    catch (System.Text.Json.JsonException ex)
+    {
+        logger.LogWarning(ex, "Invalid transmission model response");
+        return Results.Json(new ApiError("Transmission model returned invalid or incomplete JSON."), statusCode: 502);
+    }
+})
+.WithName("ExtractTransmissionV2").WithTags("Transmission")
+.WithSummary("Extract incident metadata for the newest transmission using earlier calls as context")
+.WithDescription($"Like /transmission, but analyzes transmission.text with up to {TransmissionV2Validation.MaxHistory} earlier same-channel calls in history (combined text at most {TransmissionV2Validation.MaxHistoryTextLength:N0} characters) and the radio IDs/aliases of each call. Only the newest call is described; routine chatter still returns {{}}. A status update that continues an earlier call (\"Engine 1 on scene\" after Engine 1 was dispatched) inherits that call's type and, when no location is spoken, its location. relatedCallId is the id of that history call, and locationSource is transmission, history or null. An inherited location is accepted only when it appears in that history call's text. History timestamps may not be later than the current call; history is ordered by timestamp when every call has one, otherwise taken oldest first as given. /transmission is unchanged.")
+.Produces<TransmissionV2Response>()
+.Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
+
 app.MapPost("/geocode", async (GeocodeRequest request, GeocodeResolver resolver,
     HttpContext context) =>
 {

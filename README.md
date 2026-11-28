@@ -222,9 +222,10 @@ If a `whisper-server` process exits unexpectedly, the next request for that mode
 | `Model` | `qwen3:4b` | Model used for metadata, address extraction, and candidate selection. |
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
+| `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
 | `ReservedVramMb` | `3500` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
-Model calls run one at a time, with a 4,096-token context, a 512-token output limit, and Qwen3 thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
+Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and Qwen3 thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
 
 ### `Geocoding`
 
@@ -251,6 +252,7 @@ Model calls run one at a time, with a 4,096-token context, a 512-token output li
 | [`GET /models`](#get-models) | Installed Whisper models |
 | [`POST /transcribe`](#post-transcribe) | Transcribe a WAV file, optionally with incident metadata |
 | [`POST /transmission`](#post-transmission) | Extract incident metadata and location from a transcript |
+| [`POST /v2/transmission`](#post-v2transmission) | The same for the newest call, using earlier calls and radio IDs as context |
 | [`POST /address`](#post-address) | Extract and geocode a location from a transcript |
 | [`POST /geocode`](#post-geocode) | Standalone US street-address lookup |
 
@@ -428,7 +430,68 @@ Classification rules worth knowing:
 
 For a map, use `location.geocode.latitude` and `longitude`, then filter on `callType` and `service`. Coordinates may rely on the default locality when the transmission omits one, and `precision: "street"` pins should be labeled as approximate.
 
-This endpoint does not create incident IDs, persist events, or link successive transmissions. OpenScanner should attach the feed ID and received UTC timestamp and group related transmissions into incidents itself; an update alone may not identify its original call type or location.
+This endpoint does not create incident IDs, persist events, or link successive transmissions. OpenScanner should attach the feed ID and received UTC timestamp and group related transmissions into incidents itself; an update alone may not identify its original call type or location. [`/v2/transmission`](#post-v2transmission) fixes that by taking the channel's recent calls as context.
+
+### POST /v2/transmission
+
+Analyzes the newest call on a channel with its recent history and the radio IDs of each speaker. A follow-up such as "Engine 1 on scene" after Engine 1 was dispatched gets a summary that names the incident, the dispatched call's type, and its location. `/transmission` is unchanged, and `/transcribe` metadata still uses it.
+
+```bash
+curl http://localhost:8090/v2/transmission \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "service": "fire",
+    "transmission": {"text": "Engine 1 on scene, nothing showing.", "timestamp": "2026-11-28T14:05:12Z",
+                     "sourceId": 1201, "sourceAlias": "Engine 1", "talkgroupId": 3},
+    "history": [
+      {"id": "log_123", "text": "Fire alarm to Engine 1, smoke detector activation, 16 Shepherd Ave.",
+       "timestamp": "2026-11-28T14:01:02Z", "sourceId": 1, "sourceAlias": "Dispatch", "talkgroupId": 3,
+       "callType": "alarm"}
+    ]
+  }'
+```
+
+| Field | Required | Purpose |
+|---|---|---|
+| `transmission.text` | yes | The call to analyze. Nonblank, at most 2,000 characters. |
+| `transmission.timestamp` | no | ISO 8601. Lets the model see how long ago each history call was. |
+| `transmission.sourceId`, `sourceAlias` | no | Radio (unit) ID of the speaker and its display name, such as `Engine 1`. |
+| `transmission.talkgroupId`, `talkgroupAlias` | no | Talkgroup ID and name. |
+| `transmission.speakerChain` | no | Ordered speaker IDs within the call, such as `1201 → 1 → 1201`. |
+| `history` | no | Up to 10 earlier calls, each with the fields above plus `id`, and optionally the `callType` and `summary` an earlier analysis returned. Combined text at most 6,000 characters. |
+| `service`, `defaultCity`, `defaultState` | no | As for [`/transmission`](#post-transmission). |
+
+Alias, ID and `callType` strings are at most 100 characters and `summary` at most 500, without control characters. A history timestamp may not be later than `transmission.timestamp`. History is ordered by timestamp when every call has one, and otherwise read oldest first as sent.
+
+The response is the `/transmission` response with two more fields:
+
+```json
+{
+  "callType": "alarm",
+  "service": "fire",
+  "summary": "Engine 1 on scene at the smoke detector activation at 16 Shepherd Ave; nothing showing.",
+  "incidentStatus": "on_scene",
+  "location": { "address": "16 Shepherd Ave", "houseNumber": "16", "street": "Shepherd Ave", "...": "..." },
+  "relatedCallId": "log_123",
+  "locationSource": "history"
+}
+```
+
+- `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same speaker, or the same address; sharing a channel is not enough.
+- `locationSource` is `transmission` when the location was spoken in this call, `history` when it was taken from the related call, and null when there is no location. A location spoken in the current call always wins.
+- When a call is linked but the model returns no location, the server extracts the location from the related call's own text, at the cost of one more short model call. When the model can only call a linked follow-up `other`, it takes the related call's stored `callType` if that type is allowed on the channel.
+- An inherited location is accepted only when its house number, street, cross street and business name all appear in the related call's text, and it is geocoded against that text. A location the model copied from an unrelated call, or invented, is dropped.
+- Routine chatter still returns `{}`, even when history holds an incident. A status update on a related call (en route, on scene, cleared) is substantive.
+- Only the current call is described. History is context and never produces its own result.
+
+JSON Schemas: [schemas/transmission-v2-request.schema.json](schemas/transmission-v2-request.schema.json) and [schemas/transmission-v2-response.schema.json](schemas/transmission-v2-response.schema.json).
+
+#### Calling v2 from OpenScanner
+
+- **Detecting it.** Look for `/v2/transmission` under `paths` in `/swagger/v1/swagger.json`, as for `/transmission`, and fall back to v1 on older servers.
+- **The current call.** Send `CallLog.Transcription`, `Timestamp`, `SourceID`, `TargetID` (as `talkgroupId`) and `SpeakerChain`. Take `sourceAlias` and `talkgroupAlias` from the channel's SRC and TG aliases.
+- **History.** Send up to 10 earlier transcribed calls from the same channel (alpha tag and frequency) within the incident-grouping window (15 minutes), with their aliases, and the `callType` and `summary` already stored for them. Leave out calls with no transcript.
+- **Grouping.** `relatedCallId` identifies the earlier call directly, so a follow-up can join that call's incident even when it has no coordinates of its own.
 
 ### POST /address
 
@@ -659,7 +722,7 @@ These need only .NET, Python 3, and loopback sockets. They run against mock Whis
 ```bash
 dotnet build
 for f in scripts/*.sh; do bash -n "$f"; done
-python3 scripts/test_address_endpoint.py    # endpoint contracts, failure paths, Swagger, geocoding, caching
+python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
 python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
@@ -690,6 +753,7 @@ These run real transmissions against a running server with the real Ollama model
 | Script | Checks |
 |---|---|
 | `test_transmission_live.py` | Chatter filtering, traffic-stop parsing, fire dispatch, location-free medical calls |
+| `test_transmission_v2_live.py` | `/v2/transmission`: follow-ups inheriting a dispatched call, chatter with history, spoken locations winning, unrelated history left unlinked |
 | `test_address_dispatch_live.py` | Dispatch address extraction with automatic geocoding |
 | `test_channel_types_live.py` | Police and fire call-type allowlists and source-channel precedence |
 | `test_dispatch_identifier_live.py` | "Fire alarm" as a dispatch identifier versus actual alarm, fire, and medical calls |
@@ -721,4 +785,4 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
