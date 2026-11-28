@@ -203,7 +203,7 @@ When running from source, edit `appsettings.json` in the checkout instead. Eithe
 | `DefaultModel` | `large-v3-turbo-q5_0` | Model pre-warmed at startup and used when a request omits `model`. |
 | `BasePort` | `8100` | First loopback port for spawned `whisper-server` processes. |
 | `InstancesPerModel` | `1` | Processes per model, which sets the concurrency for a single model. |
-| `MaxResidentModels` | `1` | Distinct models kept in memory. Beyond this the least recently used model is evicted, after any in-flight requests finish. |
+| `MaxResidentModels` | `1` | Distinct models kept in memory. Loading another model first evicts the least recently used one and waits for it to exit, so switching models needs memory for only one at a time. A model with requests in flight is evicted after they finish. |
 | `Threads` | `0` | Threads per process (`0` = all cores). |
 | `UseGpu` | `true` | Set to `false` to disable the GPU. |
 | `StartupTimeoutSeconds` | `120` | How long to wait for a model to load. |
@@ -761,6 +761,7 @@ These need only .NET, Python 3, and loopback sockets. They run against mock Whis
 dotnet build
 for f in scripts/*.sh; do bash -n "$f"; done
 python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
+python3 scripts/test_model_switch.py        # switching Whisper models evicts the old one before loading
 python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
