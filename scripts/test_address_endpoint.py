@@ -79,6 +79,27 @@ class Backend(http.server.BaseHTTPRequestHandler):
         # Thinking is only ever enabled for /v2/transmission on the experiment server.
         assert self.path == '/api/chat' and data['stream'] is False
         assert data['think'] is False or (data['model'] == 'think-model' and 'relatedCallIndex' in data['format']['required'])
+        if 'timeline' in data['format']['required']:
+            assert data['options']['num_ctx'] == 8192 and data['think'] is False
+            calls = json.loads(data['messages'][-1]['content'])['calls']
+            first = calls[0]['text']
+            draft = {'headline': 'Smoke detector alarm at 16 Shepherd Ave', 'callType': 'alarm',
+                     'summary': 'Engine 1 found nothing showing. A patient was taken to Holy Family. The alarm was reset at 16 Shepherd Ave.',
+                     'timeline': [{'callIndex': 0, 'unit': 'Engine 1', 'event': 'Dispatched to the smoke detector at 16 Shepherd Ave'},
+                                  {'callIndex': 1, 'unit': 'Engine 1', 'event': 'On scene, nothing showing'},
+                                  {'callIndex': 1, 'unit': 'Engine 1', 'event': 'Duplicate entry'},
+                                  {'callIndex': 7, 'unit': None, 'event': 'Out of range'},
+                                  {'callIndex': 2, 'unit': 'Tower 9', 'event': 'Reset at 99 Fake Street'}]}
+            if first.startswith('bad headline'):
+                draft['headline'] = 'Structure fire at 99 Elm Street'
+            if first.startswith('echo'):
+                draft.update(headline='At most 12 words naming the incident type and location',
+                             summary='Engine 1 found nothing showing. The incident was resolved with everyone safe. Units confirmed the incident was cleared.')
+            if first.startswith('nothing grounded'):
+                draft.update(summary='Tower 9 rescued 4 people.', timeline=[])
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+            self.wfile.write(json.dumps({'done': True, 'message': {'content': json.dumps(draft)}}).encode())
+            return
         contextual = 'relatedCallIndex' in data['format']['required']
         assert data['options']['num_ctx'] == (8192 if contextual else 4096)
         ranking = data['format']['required'] == ['selectedMatchIndex']
@@ -268,7 +289,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
             assert 'Swagger UI' in response.read().decode()
         with urllib.request.urlopen(base_url + '/swagger/v1/swagger.json') as response:
             spec = json.load(response)
-        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission', '/v2/transmission'}
+        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission', '/v2/transmission', '/v2/incident/summary'}
         for path in ['/transmission', '/v2/transmission']:
             transmission_schema = spec['paths'][path]['post']['responses']['200']['content']['application/json']['schema']
             assert len(transmission_schema['oneOf']) == 2
@@ -395,6 +416,39 @@ with tempfile.TemporaryFile(mode='w+') as log:
             status, value = transmission(text, 'fire')
             assert status == 200 and value['location']['placeName'] is None and value['location']['houseNumber'] == '9', value
         assert v2('v2 bad index', [stop])[0] == 502
+        incident = [
+            {'id': 'c0', 'text': 'Fire alarm to Engine 1, smoke detector at 16 Shepherd Ave.', 'timestamp': '2026-11-28T14:01:00Z',
+             'sourceAlias': 'Dispatch', 'callType': 'alarm', 'incidentStatus': 'dispatched', 'address': '16 Shepherd Ave'},
+            {'id': 'c1', 'text': 'Engine 1 on scene, nothing showing.', 'timestamp': '2026-11-28T14:05:00Z',
+             'sourceAlias': 'Engine 1', 'incidentStatus': 'on_scene'},
+            {'id': 'c2', 'text': 'Alarm reset, companies available.', 'timestamp': '2026-11-28T14:20:00Z',
+             'sourceAlias': 'Engine 1', 'incidentStatus': 'cleared'}]
+        def summarize(calls, **extra):
+            return request({'calls': calls, 'service': 'fire', **extra}, '/v2/incident/summary')
+        status, value = summarize(list(reversed(incident)))   # ordered by timestamp on the server
+        assert status == 200, value
+        assert value['headline'] == 'Smoke detector alarm at 16 Shepherd Ave' and value['callType'] == 'alarm'
+        assert value['summary'] == 'Engine 1 found nothing showing. The alarm was reset at 16 Shepherd Ave.', value['summary']
+        assert [(t['callId'], t['unit']) for t in value['timeline']] == [('c0', 'Engine 1'), ('c1', 'Engine 1')], value['timeline']
+        assert value['timeline'][1]['time'] == '2026-11-28T14:05:00Z'
+        assert value['status'] == 'cleared' and value['units'] == ['Engine 1'], value
+        # One sentence, one duplicate and one ungrounded entry (the out-of-range one never reaches it).
+        assert value['omitted'] == 3, value['omitted']
+        bad = [dict(incident[0], text='bad headline. ' + incident[0]['text']), *incident[1:]]
+        assert summarize(bad)[1]['headline'] == 'Alarm at 16 Shepherd Ave'
+        assert summarize([dict(incident[0], text='nothing grounded.')])[0] == 502
+        # Echoed instructions and invented outcomes are dropped.
+        echo = [dict(incident[0], text='echo, 12. ' + incident[0]['text']), *incident[1:]]
+        status, value = summarize(echo)
+        assert value['headline'] == 'Alarm at 16 Shepherd Ave', value
+        assert value['headline'] != 'At most 12 words naming the incident type and location'
+        assert value['summary'] == 'Engine 1 found nothing showing.', value['summary']
+        for calls, extra in [([], {}), ([incident[0]] * 2, {}), ([dict(incident[0], id=None)], {}),
+                             ([dict(incident[0], id=f'x{i}') for i in range(21)], {}),
+                             ([dict(incident[0], id=f'x{i}', text='y' * 2000) for i in range(5)], {}),
+                             ([dict(incident[0], incidentStatus='arrived')], {}),
+                             ([dict(incident[0], timestamp='soon')], {}), ([incident[0]], {'service': 'ems'})]:
+            assert summarize(calls, **extra)[0] == 400, (calls[:1], extra)
         assert v2('v2 bad source', [stop])[0] == 502
         for body in [{}, {'transmission': None}, {'transmission': {'text': ' '}}, {'transmission': {'text': 'x' * 2001}},
                      {'transmission': {'text': 'ok', 'timestamp': 'not a time'}},

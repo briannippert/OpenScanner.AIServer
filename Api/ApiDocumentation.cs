@@ -31,6 +31,14 @@ public sealed record HistoryCall(string? Id, string? Text, string? Timestamp = n
     string? CallType = null, string? Summary = null);
 public sealed record TransmissionV2Request(TransmissionCall? Transmission, IReadOnlyList<HistoryCall>? History = null,
     string? Service = null, string? DefaultCity = null, string? DefaultState = null);
+/// <summary>One transmission of an incident, with the per-call analysis the client already stored.</summary>
+public sealed record IncidentCall(string? Id, string? Text, string? Timestamp = null, long? SourceId = null,
+    string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? CallType = null,
+    string? Summary = null, string? IncidentStatus = null, string? Address = null);
+public sealed record IncidentSummaryRequest(IReadOnlyList<IncidentCall>? Calls, string? Service = null);
+public sealed record IncidentTimelineEntry(string CallId, string? Time, string? Unit, string Event);
+public sealed record IncidentSummaryResponse(string Headline, string Summary, string? CallType, string? Status,
+    IReadOnlyList<string> Units, IReadOnlyList<IncidentTimelineEntry> Timeline, int Omitted);
 public sealed record TransmissionV2Response(string CallType, string? Service, string Summary,
     string? IncidentStatus, AddressResponse Location, string? RelatedCallId, string? LocationSource);
 
