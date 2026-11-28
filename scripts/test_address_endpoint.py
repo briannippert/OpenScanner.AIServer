@@ -141,6 +141,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 result.update(callType='traffic_stop', summary='Traffic stop at Taco Bell.', placeName='Taco Bell')
             if text == 'v2 repeat no location, 123 Main St':
                 result.update(callType='traffic_stop', summary='Repeat of the stop.', relatedCallIndex=0)
+            if text in ('Cell 213.', 'Unit 4-1-7 to the lot behind the bank. Copy.'):
+                # A topic-only link to the earlier stop, describing that call instead of this one.
+                result.update(callType='traffic_stop', summary='Traffic stop at 123 Main St.', relatedCallIndex=0,
+                              locationSource='history', **inherited)
             if text == 'v2 bad index': result.update(callType='other', summary='Update.', relatedCallIndex=5)
             if text == 'v2 bad source': result.update(callType='other', summary='Update.', locationSource='elsewhere')
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -178,6 +182,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
             if text == 'medical policy': result.update(callType='medical', service='fire', summary='Medical complaint.')
             if text == 'security policy': result.update(callType='security_alarm', service='police', summary='Security alarm.')
             if text == 'bad-category': result.update(callType='invented', summary='Test')
+            if text == 'Unit 4-1-7 to the lot behind the bank. Copy.':
+                result.update(callType='other', summary='Unit 417 sent to the lot behind the bank.', address='The lot behind the')
+            if text in ('address junk 60', 'address junk ten code'):
+                result.update(callType='other', summary='Update.', address='60' if text.endswith('60') else '10-1')
             if text == 'echo chatter':
                 result.update(callType='traffic_stop', summary='Traffic stop at Taco Bell, California, 677-51-John-4', placeName='Taco Bell')
             if text == 'Rescue 2 at 9 Pine St for chest pain':
@@ -210,6 +218,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
             result.update(address='44 Millville Street', houseNumber='44', street='Millville Street',
                 placeName='Dollar Tree' if text == 'guard invented place' else 'Coffee Place')
         if text == 'Car 12, traffic stop, 123 Main St.': result.update(address='123 Main St', houseNumber='123', street='Main St')
+        if text == 'Unit 4-1-7 to the lot behind the bank. Copy.':
+            result.update(address='the lot behind the', street=None)
+        if text == 'address junk 60': result.update(address='60', houseNumber='60')
+        if text == 'address junk ten code': result['address'] = '10-1'
         if text == 'partial street': result.update(address='16 Garabedian', houseNumber='16', street='Garabedian')
         if text == 'wrong partial street': result.update(address='16 GarabedianWrong', houseNumber='16', street='GarabedianWrong')
         if text == 'wrong explicit suffix': result.update(address='16 Garabedian Street', houseNumber='16', street='Garabedian Street')
@@ -408,6 +420,20 @@ with tempfile.TemporaryFile(mode='w+') as log:
         # The fallback extraction from the related call is credited to this call when it repeats the location.
         status, value = v2('v2 repeat no location, 123 Main St', [stop])
         assert value['locationSource'] == 'transmission' and value['location']['houseNumber'] == '123', value
+        # A link with no shared unit, number, street, place or field radio is rejected and the call
+        # is analyzed alone: chatter stays chatter, and an unrelated call keeps its own facts.
+        def from_dispatch(text):
+            return request({'service': 'police', 'history': [stop], 'transmission': {
+                'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1, 'sourceAlias': 'Dispatch'}},
+                '/v2/transmission')
+        assert from_dispatch('Cell 213.') == (200, {})
+        status, value = from_dispatch('Unit 4-1-7 to the lot behind the bank. Copy.')
+        assert value['relatedCallId'] is None and value['callType'] == 'other' and value['summary'].startswith('Unit 417'), value
+        assert value['location']['address'] is None, 'a cut-off phrase is not an address'
+        # Bare numbers and ten-codes are not addresses.
+        for text in ['address junk 60', 'address junk ten code']:
+            status, value = transmission(text, 'police')
+            assert status == 200 and value['location']['address'] is None, value
         # Copied prompt examples are treated as routine chatter.
         assert v2('v2 echo', [stop]) == (200, {})
         assert transmission('echo chatter', 'police') == (200, {})

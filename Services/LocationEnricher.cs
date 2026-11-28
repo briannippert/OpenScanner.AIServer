@@ -20,6 +20,11 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             placeName = fields["placeName"] = null;
             logger.LogWarning("Discarded a place name absent from the transmission");
         }
+        if (!string.IsNullOrWhiteSpace(fields["address"]) && NotAnAddress(fields["address"]!))
+        {
+            fields["address"] = null;
+            logger.LogWarning("Discarded an address that is only a number, a ten-code or a cut-off phrase");
+        }
         if (!string.IsNullOrWhiteSpace(placeName) && NotAPlace(placeName))
         {
             placeName = fields["placeName"] = null;
@@ -128,6 +133,16 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
         if (RadioUnit.IsMatch(name.Trim())) return true;
         var words = Regex.Matches(name, @"[\p{L}\p{N}]+").Select(m => m.Value).ToArray();
         return words.Length > 0 && words.All(IncidentWords.Contains);
+    }
+
+    private static readonly HashSet<string> DanglingWords = new(StringComparer.OrdinalIgnoreCase)
+        { "of", "the", "at", "on", "by", "to", "a", "an", "in", "near", "and", "for", "from" };
+
+    /// <summary>"60", "10-1" or "The parking lot of": no street, place or complete phrase.</summary>
+    internal static bool NotAnAddress(string address)
+    {
+        var words = Regex.Matches(address, @"[\p{L}\p{N}]+").Select(m => m.Value).ToArray();
+        return words.Length == 0 || !words.Any(w => w.Any(char.IsLetter)) || DanglingWords.Contains(words[^1]);
     }
 
     internal static bool Mentioned(string name, string text)
