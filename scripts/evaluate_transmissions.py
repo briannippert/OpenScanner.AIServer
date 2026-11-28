@@ -30,12 +30,13 @@ parser.add_argument('report')
 parser.add_argument('--v2', action='store_true', help='evaluate call sequences through /v2/transmission')
 parser.add_argument('--cases', help='labels file (default: the tests/ file for the chosen mode)')
 parser.add_argument('--include-drafts', action='store_true', help='also score cases not yet marked reviewed')
+parser.add_argument('--transcripts', help='JSON {transmission id: text} replacing stored transcripts')
 parser.add_argument('--timeout', type=float, default=300, help='seconds per request (default 300)')
 parser.add_argument('--default-city')
 parser.add_argument('--default-state')
 args = parser.parse_args()
 
-calls = Calls(open_db(args.database))
+calls = Calls(open_db(args.database), json.loads(Path(args.transcripts).read_text()) if args.transcripts else None)
 
 
 def post(route, body):

@@ -36,6 +36,7 @@ parser.add_argument('--modes', nargs='+', choices=['v1', 'v2'], default=['v1', '
 parser.add_argument('--include-drafts', action='store_true')
 parser.add_argument('--timeout', type=float, default=300, help='seconds per request (default 300)')
 parser.add_argument('--v1-cases', help='labels for v1 (default tests/transmission_support_cases.json)')
+parser.add_argument('--transcripts', help='JSON {transmission id: text} replacing stored transcripts')
 parser.add_argument('--v2-cases', help='labels for v2 (default tests/transmission_sequence_cases.json)')
 parser.add_argument('--ollama', default=os.environ.get('Address__OllamaUrl', 'http://127.0.0.1:11434'))
 args = parser.parse_args()
@@ -123,6 +124,8 @@ for name, overrides in configs:
                     command.insert(2, '--v2')
                 if args.include_drafts:
                     command.insert(2, '--include-drafts')
+                if args.transcripts:
+                    command[2:2] = ['--transcripts', args.transcripts]
                 cases = args.v2_cases if mode == 'v2' else args.v1_cases
                 if cases:
                     command[2:2] = ['--cases', cases]
