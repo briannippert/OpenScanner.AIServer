@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using OpenScanner.AIServer.Api;
 
 namespace OpenScanner.AIServer.Services;
@@ -31,8 +32,18 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
     {
         var extraction = await extractor.ExtractTransmissionWithContextAsync(current, history, service, ct);
         if (extraction is null) return null;
-        var fields = extraction.Fields;
         var currentText = current.Text!;
+        // On a busy channel the model links calls by topic alone ("Cell 213." to a traffic stop
+        // ten minutes earlier) and then describes the earlier call. A link is kept only with
+        // evidence both calls share; otherwise the call is analyzed alone, as /transmission does.
+        if (extraction.RelatedCallIndex is { } claimedIndex &&
+            !LinkSupported(current, history[claimedIndex], history, extraction.Fields))
+        {
+            var alone = await extractor.ExtractTransmissionAsync(currentText, service, ct);
+            if (alone is null) return null;
+            extraction = new AddressExtractor.ContextExtraction(alone, null, AddressExtractor.TransmissionSource);
+        }
+        var fields = extraction.Fields;
         // A linked follow-up the model could only call "other" continues the related incident.
         if (fields["callType"] == "other" && extraction.RelatedCallIndex is { } linked &&
             LocationDefaults.Normalize(history[linked].CallType) is { } earlier &&
@@ -59,6 +70,80 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         return new TransmissionV2Response(fields["callType"]!, fields["service"], fields["summary"]!,
             fields["incidentStatus"], location,
             extraction.RelatedCallIndex is { } i ? LocationDefaults.Normalize(history[i].Id) : null, source);
+    }
+
+    // Ten-codes ("10-4", "10-1") are status words shared by every call, not identities.
+    private static readonly Regex TenCode = new(@"\b10\s*-\s*\d{1,3}\b", RegexOptions.Compiled);
+    // Unit and house numbers, including spoken digit groups ("1-6-3" is unit 163).
+    private static readonly Regex NumberGroup = new(@"(?<![\d-])\d+(?:\s*-\s*\d+)*(?![\d-])", RegexOptions.Compiled);
+    private static readonly Regex Apparatus = new(
+        @"\b(engine|rescue|medic|ambulance|tower|ladder|truck|squad|car|battalion|chief|utility|tanker|forestry)\s*(\d+)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Unit identities and numbers a call names: "engine1", "163", "16".</summary>
+    internal static HashSet<string> Identities(string? text)
+    {
+        var found = new HashSet<string>();
+        if (string.IsNullOrWhiteSpace(text)) return found;
+        foreach (Match m in Apparatus.Matches(text)) found.Add(m.Groups[1].Value.ToLowerInvariant() + m.Groups[2].Value);
+        foreach (Match m in NumberGroup.Matches(TenCode.Replace(text, " ")))
+        {
+            var digits = Regex.Replace(m.Value, @"\D", "");
+            // One digit is too common to identify anything; long runs are plates or phone numbers.
+            if (digits.Length is >= 2 and <= 4) found.Add(digits.TrimStart('0'));
+        }
+        return found;
+    }
+
+    private static readonly Regex ProperName = new(@"(?<![.!?]\s|^)\b[A-Z][\w']*[a-z][\w']*\b", RegexOptions.Compiled);
+    private static readonly HashSet<string> RadioWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "copy", "received", "okay", "ok", "go", "ahead", "dispatch", "fire", "alarm", "command", "engine", "rescue",
+        "medic", "ambulance", "tower", "ladder", "truck", "squad", "car", "battalion", "chief", "unit", "units",
+        "channel", "tac", "affirmative", "negative", "roger", "thank", "thanks", "you", "i", "i'm", "we", "the"
+    };
+    // Fire-ground progress reports that belong to the incident just dispatched. Bare "clear" is
+    // left out: police units clear from every call.
+    private static readonly Regex Progress = new(
+        @"\b(on scene|on location|on arrival|nothing showing|nothing found|under control|investigating|en route|responding|" +
+        @"transporting|reset|command terminated|extinguished|arrived)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Capitalized names in a call ("Dick's", "Lancelot"), without radio vocabulary.</summary>
+    internal static HashSet<string> Names(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? [] : ProperName.Matches(text).Select(m => m.Value.ToLowerInvariant())
+            .Where(w => !RadioWords.Contains(w)).ToHashSet();
+
+    /// <summary>
+    /// Whether the current call shares evidence with the call the model linked it to: a unit
+    /// name or number both calls say, the extracted street or place spoken in both, a name both
+    /// calls say that is not heard across most of the channel, the same field radio speaking
+    /// again (a radio heard in most of the history is a dispatch console), or a fire-ground
+    /// progress report on the most recent substantive call.
+    /// </summary>
+    internal static bool LinkSupported(TransmissionCall current, HistoryCall related, IReadOnlyList<HistoryCall> history,
+        Dictionary<string, string?> fields)
+    {
+        string Both(string? text, string? alias) => $"{text} {alias}";
+        var mine = Identities(Both(current.Text, current.SourceAlias));
+        if (mine.Overlaps(Identities(Both(related.Text, related.SourceAlias)))) return true;
+        foreach (var name in new[] { fields["street"], fields["placeName"] })
+            if (!string.IsNullOrWhiteSpace(name) && LocationEnricher.Mentioned(name, current.Text!) &&
+                LocationEnricher.Mentioned(name, related.Text!))
+                return true;
+        // A name shared by both calls, unless it is everywhere on the channel ("Salem").
+        var shared = Names(current.Text);
+        shared.IntersectWith(Names(related.Text));
+        if (shared.Any(name => history.Count(h => Names(h.Text).Contains(name)) * 2 <= history.Count)) return true;
+        if (Progress.IsMatch(current.Text!) && ReferenceEquals(related,
+                history.LastOrDefault(h => LocationDefaults.Normalize(h.CallType) is not null)))
+            return true;
+        if (current.SourceId is { } radio && radio == related.SourceId &&
+            !string.Equals(LocationDefaults.Normalize(current.SourceAlias), "dispatch", StringComparison.OrdinalIgnoreCase))
+        {
+            var heard = history.Count(h => h.SourceId == radio);
+            if (heard * 2 <= history.Count) return true;
+        }
+        return false;
     }
 
     /// <summary>

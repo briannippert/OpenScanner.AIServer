@@ -51,4 +51,18 @@ result = extract(call('12 out at the house, two parties separated.', '2026-11-28
                  [domestic, other], 'police')
 assert result['callType'] == 'domestic_disturbance' and result['relatedCallId'] == 'log_domestic', result
 assert result['locationSource'] == 'history' and result['location']['houseNumber'] == '88', result
+# A busy police channel: a stop, then unrelated chatter and a new call. None may link to the stop.
+stop = call('Car 22, traffic stop, parking lot of the Home Depot, New Hampshire plate Adam, Tom, 4-4-1.',
+            '2026-11-28T16:00:00Z', 'Car 22', 1222, id='log_busy_stop', callType='traffic_stop',
+            summary='Traffic stop at the Home Depot.')
+later = [stop]
+for text, minute in [('Cell 318.', 5), ("Copy, that's all we needed.", 6), ('1-7-5, you can clear. Copy.', 7)]:
+    current = call(text, f'2026-11-28T16:0{minute}:00Z', 'Dispatch', 1)
+    result = extract(current, later, 'police')
+    assert result == {} or (result['relatedCallId'] is None and 'Home Depot' not in result['summary']), result
+    later.append(current | {'id': f'log_busy_{minute}'})
+result = extract(call('Can you head over to the Motel 6 for a man banging on doors on the second floor? Copy.',
+                      '2026-11-28T16:08:00Z', 'Dispatch', 1), later, 'police')
+assert result.get('relatedCallId') is None and 'Home Depot' not in result.get('summary', ''), result
+assert result.get('callType') in ('disturbance', 'suspicious_activity', 'other'), result
 print('PASS: real-model follow-up inheritance, chatter with history, spoken location precedence, unrelated history')
