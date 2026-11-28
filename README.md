@@ -726,6 +726,7 @@ python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), fa
 python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
+python3 scripts/test_eval_tools.py          # evaluation scripts: case builder, v2 requests, scoring, grounding
 ```
 
 `test_street_fallback.py --centers-only` runs just the street-center checks.
@@ -770,18 +771,39 @@ python3 scripts/test_transmission_live.py http://127.0.0.1:8090
 
 ### Evaluating against real transmissions
 
-`scripts/evaluate_transmissions.py` scores classification against a manually labeled sample from an OpenScanner support package. Extract `openscanner_backup.db` from the package, then run:
+`scripts/evaluate_transmissions.py` scores the server against manually labeled calls from an OpenScanner support package. Extract `openscanner_backup.db` from the package first. The database is opened read-only. Reports include the original transcripts, so keep them with the support investigation.
+
+**Single calls (`/transmission`)**
 
 ```bash
 python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
   http://127.0.0.1:8090 /tmp/transmission-evaluation.json
 ```
 
-- The labels in `tests/transmission_support_cases.json` hold transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
-- The database is opened read-only. Reports include original transcripts and should stay with the support investigation.
+- `tests/transmission_support_cases.json` holds transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
 - On the November 2026 snapshot with `qwen3:4b`, 29 of 30 classifications matched (21/22 development, 8/8 held out) and all 30 responses matched the JSON Schema. The known mismatch is a non-injury fall requesting assistance, classified as `welfare_check` instead of `public_assistance`. This measures one small sample, not production accuracy.
-- To isolate classification from network availability, point the geocoding endpoints of an evaluation-only server at an unused local port. Location extraction is still checked, and geocoding returns null.
-- Receiver and channel coordinates in the database are not incident coordinates and must not be used as such.
+- Each case also reports whether the summary is grounded (see below), without failing on it.
+
+**Call sequences (`/v2/transmission`)**
+
+```bash
+# 1. Propose sequences: each is a call plus the earlier calls on its channel within 15 minutes.
+python3 scripts/build_sequence_cases.py /tmp/openscanner-transmissions.db /tmp/sequence-draft.json
+# 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true,
+#    and append the reviewed cases to tests/transmission_sequence_cases.json.
+# 3. Score them.
+python3 scripts/evaluate_transmissions.py --v2 /tmp/openscanner-transmissions.db \
+  http://127.0.0.1:8090 /tmp/sequence-evaluation.json
+```
+
+- The builder samples follow-ups, new incidents on a busy channel, chatter after an incident, and calls with no location, in a stable order, and holds out at most a quarter of them (default 55 cases, 15 held out). Labels are pre-filled from the insights OpenScanner already stored, which are model output: review every one.
+- The draft JSON holds IDs and labels only and can be committed. The `.review.md` file holds transcripts and must not be committed.
+- Requests are built the way OpenScanner is expected to build them: radio and talkgroup aliases from the `aliases` table, and the stored `callType` and `summary` of each history call. Older databases without `speakerChain`, insights or aliases still work.
+- Scores are reported per split for: chatter vs. substantive, `callType`, `relatedCallId`, `locationSource`, location fields, summary grounding, required and forbidden summary words (`summaryMustMention`, `summaryMustNotMention`), response shape, and p50/p95 latency. Unreviewed cases are skipped unless `--include-drafts` is passed.
+- **Grounding** is a heuristic check that every number and proper-noun-like word in a summary appears in the current call, the related call, or a radio alias. It catches invented house numbers, units and names, not paraphrase errors.
+- `tests/transmission_sequence_cases.json` is empty until a support package has been labeled, so no v2 baseline is recorded yet.
+
+To isolate classification from network availability, point the geocoding endpoints of an evaluation-only server at an unused local port. Location extraction is still checked, and geocoding returns null. Receiver and channel coordinates in the database are not incident coordinates and must not be used as such.
 
 ## License
 

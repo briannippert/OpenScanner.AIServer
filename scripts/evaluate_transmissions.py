@@ -1,47 +1,150 @@
 #!/usr/bin/env python3
 """Evaluate a labeled sample from a support DB, without modifying the DB.
 
-Usage: python3 scripts/evaluate_transmissions.py DATABASE BASE_URL REPORT.json
+Usage:
+  python3 scripts/evaluate_transmissions.py DATABASE BASE_URL REPORT.json
+      Single transmissions through /transmission (tests/transmission_support_cases.json).
+  python3 scripts/evaluate_transmissions.py --v2 DATABASE BASE_URL REPORT.json
+      Call sequences through /v2/transmission (tests/transmission_sequence_cases.json).
+
 The report contains transmission text; keep it local to the support investigation.
-Labels in tests/transmission_support_cases.json are manually reviewed expectations,
-not database ground truth. Geocoding is optional; this evaluates classification.
+Labels are manually reviewed expectations, not database ground truth.
 """
+import argparse
 import json
 from pathlib import Path
-import sqlite3
+import statistics
 import sys
+import time
 import urllib.error
 import urllib.request
 
-database, base, report = sys.argv[1:]
-cases = json.loads((Path(__file__).resolve().parents[1] / 'tests/transmission_support_cases.json').read_text())
-db = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
-results = []
-for case in cases:
-    row = db.execute('SELECT transcription, alphaTag FROM transmissions WHERE id=?', (case['id'],)).fetchone()
-    if row is None:
-        raise ValueError('Missing transmission: ' + case['id'])
-    text, channel = row
-    service = 'fire' if channel == 'Salem Fire' else 'police'
-    request = urllib.request.Request(base.rstrip('/') + '/transmission',
-        data=json.dumps({'text': text, 'service': service}).encode(),
-        headers={'Content-Type': 'application/json'})
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_common import Calls, open_db, service_hint, ungrounded, v2_request  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('database')
+parser.add_argument('base')
+parser.add_argument('report')
+parser.add_argument('--v2', action='store_true', help='evaluate call sequences through /v2/transmission')
+parser.add_argument('--cases', help='labels file (default: the tests/ file for the chosen mode)')
+parser.add_argument('--include-drafts', action='store_true', help='also score cases not yet marked reviewed')
+parser.add_argument('--default-city')
+parser.add_argument('--default-state')
+args = parser.parse_args()
+
+calls = Calls(open_db(args.database))
+
+
+def post(route, body):
+    request = urllib.request.Request(args.base.rstrip('/') + route, data=json.dumps(body).encode(),
+                                     headers={'Content-Type': 'application/json'})
+    started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=150) as response:
-            result = json.load(response)
-        passed = (result == {}) if case['callType'] is None else (
-            result.get('callType') == case['callType'] and result.get('service') == service)
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return json.load(response), time.monotonic() - started
     except urllib.error.HTTPError as error:
-        result, passed = {'httpStatus': error.code, 'error': error.read().decode()}, False
-    if passed and 'location' in case:
-        passed = all(result.get('location', {}).get(k) == v for k, v in case['location'].items())
-    results.append(case | {'text': text, 'result': result, 'passed': passed})
-    Path(report).write_text(json.dumps(results, indent=2) + '\n')
-    print('PASS' if passed else 'FAIL', case['id'], 'expected', case['callType'],
-          'actual', result.get('callType'), flush=True)
-passed = sum(row['passed'] for row in results)
-print(f'{passed}/{len(results)} manually labeled transmissions passed')
-for split in ['development', 'holdout']:
-    subset = [r for r in results if r.get('split') == split]
-    print(split, sum(r['passed'] for r in subset), '/', len(subset))
+        return {'httpStatus': error.code, 'error': error.read().decode()}, time.monotonic() - started
+
+
+def shape_ok(result, extra=()):
+    """Structural check against the documented response (full JSON Schemas are in schemas/)."""
+    if result == {}:
+        return True
+    keys = {'callType', 'service', 'summary', 'incidentStatus', 'location', *extra}
+    return (set(result) == keys and isinstance(result.get('summary'), str) and result['summary'].strip() != ''
+            and isinstance(result.get('location'), dict))
+
+
+def summarize(results, metrics):
+    print()
+    for split in ['development', 'holdout']:
+        subset = [r for r in results if r.get('split') == split]
+        if not subset:
+            continue
+        print(f'{split}: {sum(r["passed"] for r in subset)}/{len(subset)} cases passed')
+        for metric in metrics:
+            scored = [r['checks'][metric] for r in subset if metric in r['checks']]
+            if scored:
+                print(f'  {metric:<16} {sum(scored)}/{len(scored)}')
+    latencies = sorted(r['seconds'] for r in results)
+    if latencies:
+        p95 = latencies[min(len(latencies) - 1, int(round(0.95 * (len(latencies) - 1))))]
+        print(f'latency: p50 {statistics.median(latencies):.1f}s, p95 {p95:.1f}s')
+
+
+def load_cases(default_name):
+    path = Path(args.cases) if args.cases else ROOT / 'tests' / default_name
+    cases = json.loads(path.read_text())
+    if args.v2 and not args.include_drafts:
+        drafts = sum(1 for c in cases if not c.get('reviewed'))
+        cases = [c for c in cases if c.get('reviewed')]
+        if drafts:
+            print(f'Skipping {drafts} unreviewed case(s); pass --include-drafts to score them.')
+    if not cases:
+        sys.exit(f'No cases to evaluate in {path}. Build them with scripts/build_sequence_cases.py.')
+    return cases
+
+
+results = []
+if not args.v2:
+    for case in load_cases('transmission_support_cases.json'):
+        call = calls.get(case['id'])
+        text = call['transcription']
+        # The original sample's channels: Salem Fire, otherwise police.
+        service = case.get('service') or ('fire' if call['alphaTag'] == 'Salem Fire' else 'police')
+        result, seconds = post('/transmission', {'text': text, 'service': service})
+        checks = {'chatter': (result == {}) == (case['callType'] is None), 'shape': shape_ok(result)}
+        if case['callType'] is not None:
+            checks['callType'] = result.get('callType') == case['callType'] and result.get('service') == service
+            checks['grounded'] = not ungrounded(result.get('summary'), [text])
+        if 'location' in case:
+            checks['location'] = all(result.get('location', {}).get(k) == v for k, v in case['location'].items())
+        # Grounding is reported, not required, for the original classification sample.
+        passed = all(v for k, v in checks.items() if k != 'grounded')
+        results.append(case | {'text': text, 'result': result, 'checks': checks, 'passed': passed, 'seconds': seconds})
+        Path(args.report).write_text(json.dumps(results, indent=2) + '\n')
+        print('PASS' if passed else 'FAIL', case['id'], 'expected', case['callType'],
+              'actual', result.get('callType'), flush=True)
+    summarize(results, ['chatter', 'callType', 'location', 'grounded', 'shape'])
+else:
+    for case in load_cases('transmission_sequence_cases.json'):
+        current = calls.get(case['current'])
+        service = case.get('service') or service_hint(current['alphaTag'], current['description'])
+        body = v2_request(calls, case['current'], case['history'], service, args.default_city, args.default_state)
+        result, seconds = post('/v2/transmission', body)
+        substantive = case.get('callType') is not None
+        checks = {'chatter': (result == {}) == (not substantive),
+                  'shape': shape_ok(result, ('relatedCallId', 'locationSource'))}
+        if substantive and result and 'httpStatus' not in result:
+            checks['callType'] = result.get('callType') == case['callType']
+            checks['relatedCallId'] = result.get('relatedCallId') == case.get('relatedCallId')
+            checks['locationSource'] = result.get('locationSource') == case.get('locationSource')
+            if case.get('location'):
+                checks['location'] = all((result['location'].get(k) or '').lower() == v.lower()
+                                         for k, v in case['location'].items())
+            summary = (result.get('summary') or '')
+            related = next((h for h in body['history'] if h['id'] == result.get('relatedCallId')), None)
+            sources = [body['transmission']['text'], related and related['text'],
+                       *(h.get('sourceAlias') for h in body['history']), body['transmission'].get('sourceAlias')]
+            missing = ungrounded(summary, sources)
+            checks['grounded'] = not missing
+            if case.get('summaryMustMention') or case.get('summaryMustNotMention'):
+                checks['mentions'] = (all(m.lower() in summary.lower() for m in case.get('summaryMustMention', [])) and
+                                      not any(m.lower() in summary.lower() for m in case.get('summaryMustNotMention', [])))
+        elif substantive:
+            checks['callType'] = False
+        passed = all(checks.values())
+        results.append(case | {'request': body, 'result': result, 'checks': checks, 'passed': passed,
+                               'seconds': seconds, 'ungrounded': missing if substantive and 'grounded' in checks else []})
+        Path(args.report).write_text(json.dumps(results, indent=2) + '\n')
+        failed = [k for k, v in checks.items() if not v]
+        print('PASS' if passed else 'FAIL', case['current'], case.get('kind', ''),
+              '' if passed else 'failed: ' + ', '.join(failed), flush=True)
+    summarize(results, ['chatter', 'callType', 'relatedCallId', 'locationSource', 'location',
+                        'grounded', 'mentions', 'shape'])
+
+passed = sum(r['passed'] for r in results)
+print(f'{passed}/{len(results)} manually labeled cases passed')
 sys.exit(0 if passed == len(results) else 1)

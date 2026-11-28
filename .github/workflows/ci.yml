@@ -56,6 +56,10 @@ jobs:
         run: python3 scripts/test_gazetteer.py
         timeout-minutes: 10
 
+      - name: Evaluation tooling tests
+        run: python3 scripts/test_eval_tools.py
+        timeout-minutes: 5
+
       - name: Ollama setup and installer tests
         run: python3 scripts/test_ollama_setup.py
         timeout-minutes: 5
