@@ -35,6 +35,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddHttpClient("address", client => client.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<AddressExtractor>();
 builder.Services.AddSingleton<TransmissionAnalyzer>();
+builder.Services.AddSingleton<IncidentSummarizer>();
 builder.Services.AddSingleton<LocationEnricher>();
 builder.Services.AddHttpClient("geocoding", client =>
 {
@@ -324,6 +325,39 @@ app.MapPost("/v2/transmission", async (TransmissionV2Request request, AddressExt
 .WithSummary("Extract incident metadata for the newest transmission using earlier calls as context")
 .WithDescription($"Like /transmission, but analyzes transmission.text with up to {TransmissionV2Validation.MaxHistory} earlier same-channel calls in history (combined text at most {TransmissionV2Validation.MaxHistoryTextLength:N0} characters) and the radio IDs/aliases of each call. Only the newest call is described; routine chatter still returns {{}}. A status update that continues an earlier call (\"Engine 1 on scene\" after Engine 1 was dispatched) inherits that call's type and, when no location is spoken, its location. relatedCallId is the id of that history call, and locationSource is transmission, history or null. An inherited location is accepted only when it appears in that history call's text. History timestamps may not be later than the current call; history is ordered by timestamp when every call has one, otherwise taken oldest first as given. /transmission is unchanged.")
 .Produces<TransmissionV2Response>()
+.Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
+
+app.MapPost("/v2/incident/summary", async (IncidentSummaryRequest request, AddressExtractor extractor,
+    IncidentSummarizer summarizer, HttpContext context, ILogger<Program> logger) =>
+{
+    if (IncidentValidation.Validate(request, extractor.MaxTextLength, out var calls) is { } error)
+        return Results.BadRequest(new ApiError(error));
+    var service = LocationDefaults.NormalizeService(request.Service);
+    if (!LocationDefaults.ValidService(service))
+        return Results.BadRequest(new ApiError(LocationDefaults.ServiceError));
+    try
+    {
+        return Results.Ok(await summarizer.SummarizeAsync(calls, service, context.RequestAborted));
+    }
+    catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        return Results.Json(new ApiError("Incident summary timed out."), statusCode: 504);
+    }
+    catch (HttpRequestException ex)
+    {
+        logger.LogWarning(ex, "Incident summary model unavailable");
+        return Results.Json(new ApiError("Summary model unavailable. Check Ollama and the configured model."), statusCode: 503);
+    }
+    catch (System.Text.Json.JsonException ex)
+    {
+        logger.LogWarning(ex, "Invalid incident summary model response");
+        return Results.Json(new ApiError("Summary model returned invalid, incomplete or ungrounded output."), statusCode: 502);
+    }
+})
+.WithName("SummarizeIncident").WithTags("Transmission")
+.WithSummary("Summarize all transmissions of one incident")
+.WithDescription($"Send 1 to {IncidentValidation.MaxCalls} transmissions of one incident (text at most {IncidentValidation.MaxTotalText:N0} characters in total), each with an id and optionally the timestamp, speaker alias, and the callType, summary, incidentStatus and address an earlier /v2/transmission call returned. The server does not group calls; send the calls the client grouped. Returns a headline, a summary of one to three sentences, a timeline of the transmissions that added information, the units involved, the latest stated incidentStatus, and omitted: how many model statements were dropped as unsupported. Every number and name in the headline, summary and timeline must appear in the transmissions: an ungrounded sentence or timeline entry is dropped, and an ungrounded headline is replaced with the call type and address. status is taken from the supplied incidentStatus values, never from the model.")
+.Produces<IncidentSummaryResponse>()
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 
 app.MapPost("/geocode", async (GeocodeRequest request, GeocodeResolver resolver,

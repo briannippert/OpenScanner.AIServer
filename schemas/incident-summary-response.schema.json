@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Incident summary response",
+  "type": "object",
+  "properties": {
+    "headline": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "callType": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "enum": [
+        "dispatched",
+        "en_route",
+        "on_scene",
+        "cleared",
+        null
+      ]
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "callId",
+          "time",
+          "unit",
+          "event"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "omitted": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "headline",
+    "summary",
+    "callType",
+    "status",
+    "units",
+    "timeline",
+    "omitted"
+  ],
+  "additionalProperties": false
+}

@@ -256,6 +256,7 @@ Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens`
 | [`POST /transcribe`](#post-transcribe) | Transcribe a WAV file, optionally with incident metadata |
 | [`POST /transmission`](#post-transmission) | Extract incident metadata and location from a transcript |
 | [`POST /v2/transmission`](#post-v2transmission) | The same for the newest call, using earlier calls and radio IDs as context |
+| [`POST /v2/incident/summary`](#post-v2incidentsummary) | One headline, summary and timeline for all transmissions of an incident |
 | [`POST /address`](#post-address) | Extract and geocode a location from a transcript |
 | [`POST /geocode`](#post-geocode) | Standalone US street-address lookup |
 
@@ -497,6 +498,38 @@ JSON Schemas: [schemas/transmission-v2-request.schema.json](schemas/transmission
 - **The current call.** Send `CallLog.Transcription`, `Timestamp`, `SourceID`, `TargetID` (as `talkgroupId`) and `SpeakerChain`. Take `sourceAlias` and `talkgroupAlias` from the channel's SRC and TG aliases.
 - **History.** Send up to 10 earlier transcribed calls from the same channel (alpha tag and frequency) within the incident-grouping window (15 minutes), with their aliases, and the `callType` and `summary` already stored for them. Leave out calls with no transcript.
 - **Grouping.** `relatedCallId` identifies the earlier call directly, so a follow-up can join that call's incident even when it has no coordinates of its own.
+
+### POST /v2/incident/summary
+
+Summarizes all the transmissions of one incident, for example to show in a map popup. The server does not group calls. Send the calls the client grouped, such as a follow-up's `relatedCallId` chain from [`/v2/transmission`](#post-v2transmission).
+
+```bash
+curl http://localhost:8090/v2/incident/summary \
+  -H 'Content-Type: application/json' \
+  -d '{"service": "fire", "calls": [
+        {"id": "log_1", "text": "Fire alarm to Engine 1, smoke detector at 16 Shepherd Ave.",
+         "timestamp": "2026-11-28T14:01:00Z", "sourceAlias": "Dispatch", "callType": "alarm",
+         "incidentStatus": "dispatched", "address": "16 Shepherd Ave"},
+        {"id": "log_2", "text": "Engine 1 on scene, nothing showing.", "timestamp": "2026-11-28T14:05:00Z",
+         "sourceAlias": "Engine 1", "incidentStatus": "on_scene"}]}'
+```
+
+| Field | Required | Purpose |
+|---|---|---|
+| `calls[].id`, `calls[].text` | yes | 1 to 20 transmissions with unique ids; each text at most 2,000 characters, 8,000 in total. |
+| `calls[].timestamp`, `sourceId`, `sourceAlias`, `talkgroupId`, `talkgroupAlias` | no | As for `/v2/transmission`. Calls are ordered by timestamp when every call has one. |
+| `calls[].callType`, `summary`, `incidentStatus`, `address` | no | What an earlier `/v2/transmission` call returned for this call. |
+| `service` | no | `police` or `fire`. |
+
+The response holds `headline`, `summary` (one to three sentences), `callType`, `status`, `units`, `timeline` (`callId`, `time`, `unit`, `event` for each transmission that added information) and `omitted`.
+
+What the server enforces rather than trusting the model:
+
+- Every number and name in the headline, summary and timeline must appear in the transmissions, their aliases or their addresses. So must outcome claims such as resolved, safe, stabilized, false alarm, injured, transported, cleared or confirmed. An unsupported summary sentence or timeline entry is dropped, never rewritten. An unsupported headline, or one copied from the model's instructions, is replaced with the call type and first address. `omitted` counts what was dropped.
+- Each timeline entry is checked against its own transmission only. A unit is kept only when that call names it or is spoken by it.
+- `status` is the latest `incidentStatus` supplied, never the model's guess. `units` are the timeline units and the callers' aliases, without Dispatch.
+
+On 22 incidents (61 calls) built from the reviewed sequence labels, `qwen3:4b` took a median of 4.8 s. `callType` matched the labels for 18 of 22 incidents. On the first attempt, summaries routinely added outcomes no transmission stated ("the incident was resolved with the child safe", "a false alarm", "the patient was stabilized"). Those sentences are now dropped, at about one sentence per incident, so summaries are shorter but stated. Errors that remain come from the transcripts ("Plane 93" for Route 93) or from the model, such as a walk-in medical at the station headlined as a fire alarm. `scripts/evaluate_incidents.py` reproduces the measurement from a support package and its sequence labels.
 
 ### POST /address
 
