@@ -223,6 +223,9 @@ If a `whisper-server` process exits unexpectedly, the next request for that mode
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
 | `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
+| `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
+| `ContextThink` | `false` | Turns on Qwen3 thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
+| `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
 | `ReservedVramMb` | `3500` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
 Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and Qwen3 thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
@@ -802,6 +805,20 @@ python3 scripts/evaluate_transmissions.py --v2 /tmp/openscanner-transmissions.db
 - Scores are reported per split for: chatter vs. substantive, `callType`, `relatedCallId`, `locationSource`, location fields, summary grounding, required and forbidden summary words (`summaryMustMention`, `summaryMustNotMention`), response shape, and p50/p95 latency. Unreviewed cases are skipped unless `--include-drafts` is passed.
 - **Grounding** is a heuristic check that every number and proper-noun-like word in a summary appears in the current call, the related call, or a radio alias. It catches invented house numbers, units and names, not paraphrase errors.
 - `tests/transmission_sequence_cases.json` is empty until a support package has been labeled, so no v2 baseline is recorded yet.
+
+**Comparing configurations**
+
+`scripts/compare_configs.py` runs the evaluations once per configuration, each on its own server started from `bin/Debug` with Whisper disabled, and prints one table: pass counts per split, each metric, and p50/p95 latency. Models loaded in Ollama are unloaded before each configuration so timings are comparable. A model that is not installed is reported instead of being downloaded.
+
+```bash
+dotnet build
+python3 scripts/compare_configs.py /tmp/openscanner-transmissions.db /tmp/compare \
+  --config baseline \
+  --config think Address__ContextThink=true Address__TimeoutSeconds=600 \
+  --config 8b Address__Model=qwen3:8b Address__ContextModel=qwen3:8b
+```
+
+Latency depends on whether the model fits in GPU memory next to Whisper. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). Compare configurations on the hardware they will run on.
 
 To isolate classification from network availability, point the geocoding endpoints of an evaluation-only server at an unused local port. Location extraction is still checked, and geocoding returns null. Receiver and channel coordinates in the database are not incident coordinates and must not be used as such.
 

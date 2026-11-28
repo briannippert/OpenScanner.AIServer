@@ -30,6 +30,7 @@ parser.add_argument('report')
 parser.add_argument('--v2', action='store_true', help='evaluate call sequences through /v2/transmission')
 parser.add_argument('--cases', help='labels file (default: the tests/ file for the chosen mode)')
 parser.add_argument('--include-drafts', action='store_true', help='also score cases not yet marked reviewed')
+parser.add_argument('--timeout', type=float, default=300, help='seconds per request (default 300)')
 parser.add_argument('--default-city')
 parser.add_argument('--default-state')
 args = parser.parse_args()
@@ -42,10 +43,13 @@ def post(route, body):
                                      headers={'Content-Type': 'application/json'})
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:
             return json.load(response), time.monotonic() - started
     except urllib.error.HTTPError as error:
         return {'httpStatus': error.code, 'error': error.read().decode()}, time.monotonic() - started
+    except (TimeoutError, urllib.error.URLError) as error:
+        # A slow configuration fails the case instead of ending the whole run.
+        return {'httpStatus': None, 'error': f'request failed: {error}'}, time.monotonic() - started
 
 
 def shape_ok(result, extra=()):

@@ -385,7 +385,8 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             }
         }, ModelInputOptions);
         using var result = await GenerateAsync(TransmissionInstructions + "\n" + HistoryInstructions, input, schema,
-            1024, cancellationToken, Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768));
+            1024, cancellationToken, Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768),
+            contextual: true);
         var root = result.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != properties.Count ||
             !root.TryGetProperty("relatedCallIndex", out var related))
@@ -458,9 +459,24 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         return index;
     }
 
-    private async Task<JsonDocument> GenerateAsync(string system, string text, object schema,
-        int maxTokens, CancellationToken cancellationToken, int numCtx = 4096)
+    /// <summary>
+    /// /v2/transmission can use its own model and turn on thinking (Address:ContextModel,
+    /// Address:ContextThink). Thinking tokens count against num_predict, so they get their own
+    /// budget on top of the JSON answer's.
+    /// </summary>
+    private (string Model, bool Think, int ThinkTokens) ModelFor(bool contextual)
     {
+        var model = config["Address:Model"] ?? "qwen3:4b";
+        if (!contextual) return (model, false, 0);
+        var think = config.GetValue("Address:ContextThink", false);
+        return (LocationDefaults.Normalize(config["Address:ContextModel"]) ?? model, think,
+            think ? Math.Clamp(config.GetValue("Address:ThinkTokens", 2048), 256, 8192) : 0);
+    }
+
+    private async Task<JsonDocument> GenerateAsync(string system, string text, object schema,
+        int maxTokens, CancellationToken cancellationToken, int numCtx = 4096, bool contextual = false)
+    {
+        var (model, think, thinkTokens) = ModelFor(contextual);
         // Calls are serialized (one local model). The per-call timeout starts once this
         // call has its turn, so a burst of transmissions doesn't time out while queued;
         // the queue wait has its own, longer bound.
@@ -478,12 +494,12 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             var baseUri = new Uri(config["Address:OllamaUrl"] ?? "http://127.0.0.1:11434/");
             using var response = await client.PostAsJsonAsync(new Uri(baseUri, "/api/chat"), new
             {
-                model = config["Address:Model"] ?? "qwen3:4b",
+                model,
                 stream = false,
-                think = false,
+                think,
                 keep_alive = "5m",
                 format = schema,
-                options = new { temperature = 0, num_ctx = numCtx, num_predict = maxTokens },
+                options = new { temperature = 0, num_ctx = numCtx, num_predict = maxTokens + thinkTokens },
                 messages = new[] { new { role = "system", content = system }, new { role = "user", content = text } }
             }, ct);
             response.EnsureSuccessStatusCode();

@@ -11,6 +11,7 @@ fields = ['placeName', 'address','houseNumber','street','unit','city','state','p
 geocode_calls = []
 place_calls = []
 v2_requests = []
+model_calls = []
 class Backend(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         query = parse_qs(urlparse(self.path).query)
@@ -73,7 +74,11 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 raw+=self.rfile.read(size); self.rfile.read(2)
         else: raw=self.rfile.read(int(self.headers['Content-Length']))
         data=json.loads(raw)
-        assert self.path == '/api/chat' and data['think'] is False and data['stream'] is False
+        model_calls.append({k: data[k] for k in ('model', 'think')} | {'num_predict': data['options']['num_predict'],
+                            'contextual': 'relatedCallIndex' in data['format']['required']})
+        # Thinking is only ever enabled for /v2/transmission on the experiment server.
+        assert self.path == '/api/chat' and data['stream'] is False
+        assert data['think'] is False or (data['model'] == 'think-model' and 'relatedCallIndex' in data['format']['required'])
         contextual = 'relatedCallIndex' in data['format']['required']
         assert data['options']['num_ctx'] == (8192 if contextual else 4096)
         ranking = data['format']['required'] == ['selectedMatchIndex']
@@ -520,4 +525,31 @@ with tempfile.TemporaryFile(mode='w+') as log:
         print('PASS: omitted street suffix accepted without changing a supplied suffix or street name')
         print('PASS: invented business rejection, explicit street precedence, and mismatched number/street rejection')
         print('PASS: 10 endpoint checks (validation, extraction, no address, invalid/truncated JSON, backend failure, timeout)')
+        # Experiment settings: v2 can use its own model with thinking; v1 and location calls keep the default.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0)); think_port = probe.getsockname()[1]
+        think_url = f'http://127.0.0.1:{think_port}'
+        think_env = dict(env, Address__ContextModel='think-model', Address__ContextThink='true', Address__ThinkTokens='1000',
+                         Whisper__BasePort=str(think_port + 1))
+        thinker = subprocess.Popen(['dotnet', 'bin/Debug/net10.0/OpenScanner.AIServer.dll', '--urls', think_url],
+                                   cwd=ROOT, env=think_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                try: urllib.request.urlopen(think_url + '/models'); break
+                except (urllib.error.URLError, ConnectionError): time.sleep(.1)
+            def post(route, payload):
+                req = urllib.request.Request(think_url + route, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req) as r: return json.load(r)
+            del model_calls[:]
+            post('/v2/transmission', {'transmission': {'text': 'v2 linked no location'}, 'service': 'police',
+                                      'history': [{'id': 'log_1', 'text': 'Car 12, traffic stop, 123 Main St.', 'callType': 'traffic_stop'}]})
+            post('/transmission', {'text': 'traffic stop', 'service': 'police'})
+            contextual = [c for c in model_calls if c['contextual']]
+            others = [c for c in model_calls if not c['contextual']]
+            assert contextual == [{'model': 'think-model', 'think': True, 'num_predict': 1024 + 1000, 'contextual': True}], model_calls
+            # The v2 location fallback and v1 both stay on the default model without thinking.
+            assert len(others) == 2 and all(c['model'] == 'qwen3:4b' and c['think'] is False for c in others), model_calls
+        finally:
+            thinker.terminate(); thinker.wait(timeout=10)
+        print('PASS: v2 experiment model/thinking settings apply only to /v2/transmission extraction')
     finally: app.terminate(); app.wait(timeout=10); backend.shutdown(); backend.server_close(); assets.cleanup()

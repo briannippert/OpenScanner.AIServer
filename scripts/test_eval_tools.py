@@ -115,6 +115,7 @@ answers = {
         'locationSource': 'transmission', 'location': {'address': '42 Main Street'}},
     'Rescue 3, copy.': {},
 }
+slow = set()
 
 
 class Mock(http.server.BaseHTTPRequestHandler):
@@ -122,6 +123,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if body.get('transmission', {}).get('text') in slow:
+            import time; time.sleep(2)
         if self.path == '/v2/transmission':
             result = answers[body['transmission']['text']]
         else:
@@ -146,6 +149,16 @@ assert report['f1']['passed'] and report['c1']['passed'], report
 assert not report['n1']['checks']['grounded'] and report['n1']['ungrounded'] == ['44']
 assert report['n1']['checks']['callType'] and report['n1']['checks']['locationSource']
 assert 'relatedCallId' in run.stdout and '2/3 manually labeled cases passed' in run.stdout, run.stdout
+# A request that times out fails its case; the run continues and still writes every row.
+slow.add('Rescue 3, copy.')
+labels_path.write_text(json.dumps(labels))
+timed = subprocess.run([*evaluate, '--v2', '--timeout', '0.5', '--cases', str(labels_path), str(modern), url,
+                        str(root / 'rt.json')], capture_output=True, text=True)
+timed_report = {r['current']: r for r in json.loads((root / 'rt.json').read_text())}
+assert timed.returncode == 1 and len(timed_report) == 3, timed.stdout + timed.stderr
+assert not timed_report['c1']['passed'] and 'request failed' in timed_report['c1']['result']['error']
+assert timed_report['f1']['passed']
+slow.clear()
 # Unreviewed drafts are skipped by default.
 labels_path.write_text(json.dumps([dict(labels[0], reviewed=False)]))
 skipped = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'r2.json')],
