@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Transmission v2 request",
+  "type": "object",
+  "properties": {
+    "transmission": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "\\S"
+        },
+        "timestamp": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "sourceId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sourceAlias": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100,
+          "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+        },
+        "talkgroupId": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "talkgroupAlias": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100,
+          "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+        },
+        "speakerChain": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100,
+          "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "history": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S"
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sourceId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceAlias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          },
+          "talkgroupId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "talkgroupAlias": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          },
+          "speakerChain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          },
+          "callType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "An earlier call on the same channel. timestamp may not be later than transmission.timestamp. Combined history text is at most 6,000 characters."
+      }
+    },
+    "service": {
+      "enum": [
+        "police",
+        "fire",
+        null
+      ]
+    },
+    "defaultCity": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100,
+      "pattern": "^[^,\u0000-\u001f\u007f-\u009f]*$"
+    },
+    "defaultState": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100,
+      "pattern": "^[^,\u0000-\u001f\u007f-\u009f]*$"
+    }
+  },
+  "required": [
+    "transmission"
+  ]
+}

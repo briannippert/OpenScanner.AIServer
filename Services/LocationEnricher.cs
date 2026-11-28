@@ -105,7 +105,7 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
         address.Split(',').Skip(1).Any(part =>
             Regex.IsMatch(part, @"\b" + Regex.Escape(value) + @"\b", RegexOptions.IgnoreCase));
 
-    private static bool Mentioned(string name, string text)
+    internal static bool Mentioned(string name, string text)
     {
         var words = Regex.Matches(name, @"[\p{L}\p{N}]+").Select(m => Regex.Escape(m.Value)).ToArray();
         return words.Length > 0 && Regex.IsMatch(text, @"\b" + string.Join(@"[\W_]+", words) + @"\b",

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 fields = ['placeName', 'address','houseNumber','street','unit','city','state','postalCode','country','crossStreet']
 geocode_calls = []
 place_calls = []
+v2_requests = []
 class Backend(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         query = parse_qs(urlparse(self.path).query)
@@ -73,11 +74,45 @@ class Backend(http.server.BaseHTTPRequestHandler):
         else: raw=self.rfile.read(int(self.headers['Content-Length']))
         data=json.loads(raw)
         assert self.path == '/api/chat' and data['think'] is False and data['stream'] is False
-        assert data['options']['num_ctx']==4096
+        contextual = 'relatedCallIndex' in data['format']['required']
+        assert data['options']['num_ctx'] == (8192 if contextual else 4096)
         ranking = data['format']['required'] == ['selectedMatchIndex']
         transmission = 'callType' in data['format']['required']
         if not ranking and not transmission: assert data['format']['required']==fields
         text=data['messages'][-1]['content']
+        if contextual:
+            assert 'History context rules' in data['messages'][0]['content']
+            message = json.loads(text)
+            history, current = message['history'], message['current']
+            v2_requests.append(message)
+            text = current['text']
+            result = dict.fromkeys(fields + ['callType', 'service', 'summary', 'incidentStatus',
+                                              'relatedCallIndex', 'locationSource'])
+            inherited = dict(address='123 Main St', houseNumber='123', street='Main St')
+            if text == 'v2 copy': result['callType'] = 'ignore'
+            if text == 'v2 on scene':
+                result.update(callType='traffic_stop', summary='Car 12 on scene at the traffic stop at 123 Main St.',
+                              incidentStatus='on_scene', relatedCallIndex=len(history) - 1, locationSource='history', **inherited)
+            if text == 'v2 invented':
+                result.update(callType='other', summary='Update.', relatedCallIndex=0, locationSource='history',
+                              address='55 Nowhere Rd', houseNumber='55', street='Nowhere Rd')
+            if text == 'v2 mislabeled':
+                result.update(callType='other', summary='Update.', relatedCallIndex=0, locationSource='transmission', **inherited)
+            if text == 'v2 unrelated':
+                result.update(callType='other', summary='Update.', locationSource='transmission', **inherited)
+            if text == 'v2 own 9 Pine St':
+                result.update(callType='medical', summary='Medical at 9 Pine St.', relatedCallIndex=0,
+                              locationSource='transmission', address='9 Pine St', houseNumber='9', street='Pine St')
+            if text == 'v2 no history':
+                assert history == [] and data['format']['properties']['relatedCallIndex'] == {'type': 'null'}
+                result.update(callType='medical', summary='Patient having trouble breathing.')
+            if text == 'v2 linked no location':
+                result.update(callType='other', summary='Car 12 update.', relatedCallIndex=0)
+            if text == 'v2 bad index': result.update(callType='other', summary='Update.', relatedCallIndex=5)
+            if text == 'v2 bad source': result.update(callType='other', summary='Update.', locationSource='elsewhere')
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+            self.wfile.write(json.dumps({'done': True, 'message': {'content': json.dumps(result)}}).encode())
+            return
         if transmission:
             agency = text.splitlines()[0].split(':', 1)[1].strip()
             choices = data['format']['properties']['callType']['enum']
@@ -133,6 +168,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
         if text in ('guard invented place', 'Coffee Place at 44 Millville Street'):
             result.update(address='44 Millville Street', houseNumber='44', street='Millville Street',
                 placeName='Dollar Tree' if text == 'guard invented place' else 'Coffee Place')
+        if text == 'Car 12, traffic stop, 123 Main St.': result.update(address='123 Main St', houseNumber='123', street='Main St')
         if text == 'partial street': result.update(address='16 Garabedian', houseNumber='16', street='Garabedian')
         if text == 'wrong partial street': result.update(address='16 GarabedianWrong', houseNumber='16', street='GarabedianWrong')
         if text == 'wrong explicit suffix': result.update(address='16 Garabedian Street', houseNumber='16', street='Garabedian Street')
@@ -212,10 +248,13 @@ with tempfile.TemporaryFile(mode='w+') as log:
             assert 'Swagger UI' in response.read().decode()
         with urllib.request.urlopen(base_url + '/swagger/v1/swagger.json') as response:
             spec = json.load(response)
-        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission'}
-        transmission_schema = spec['paths']['/transmission']['post']['responses']['200']['content']['application/json']['schema']
-        assert len(transmission_schema['oneOf']) == 2
-        assert transmission_schema['oneOf'][1]['maxProperties'] == 0
+        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission', '/v2/transmission'}
+        for path in ['/transmission', '/v2/transmission']:
+            transmission_schema = spec['paths'][path]['post']['responses']['200']['content']['application/json']['schema']
+            assert len(transmission_schema['oneOf']) == 2
+            assert transmission_schema['oneOf'][1]['maxProperties'] == 0
+        v2_ref = spec['paths']['/v2/transmission']['post']['responses']['200']['content']['application/json']['schema']['oneOf'][0]['$ref']
+        assert {'relatedCallId', 'locationSource'} <= set(spec['components']['schemas'][v2_ref.split('/')[-1]]['properties'])
         upload = spec['paths']['/transcribe']['post']['requestBody']['content']['multipart/form-data']['schema']
         assert upload['required'] == ['file']
         assert upload['properties']['file']['format'] == 'binary'
@@ -275,6 +314,67 @@ with tempfile.TemporaryFile(mode='w+') as log:
         for text, expected in [('invalid', 502), ('bad-category', 502), ('unavailable', 503), ('timeout', 504)]:
             assert transmission(text)[0] == expected
         print('PASS: transmission metadata, service override, empty chatter, location enrichment, validation and failures')
+        def v2(text, history=None, **extra):
+            body = {'transmission': {'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1201,
+                                     'sourceAlias': 'Car 12', 'talkgroupId': 3, 'talkgroupAlias': 'PD Main'},
+                    'service': 'police', **extra}
+            if history is not None: body['history'] = history
+            return request(body, '/v2/transmission')
+        stop = {'id': 'log_1', 'text': 'Car 12, traffic stop, 123 Main St.', 'timestamp': '2026-11-28T14:04:00Z',
+                'sourceId': 1201, 'sourceAlias': 'Car 12', 'talkgroupId': 3, 'callType': 'traffic_stop',
+                'summary': 'Traffic stop at 123 Main St.'}
+        older = {'id': 'log_0', 'text': 'Dispatch, radio check.', 'timestamp': '2026-11-28T13:59:00Z', 'sourceId': 1}
+        # v1 is unchanged by v2: same 4096-token context (asserted by the mock) and shape.
+        assert set(transmission('traffic stop', 'police')[1]) == {'callType', 'service', 'summary', 'incidentStatus', 'location'}
+        assert v2('v2 copy', [stop]) == (200, {})
+        status, value = v2('v2 on scene', [stop, older])
+        assert status == 200 and value['relatedCallId'] == 'log_1' and value['locationSource'] == 'history', value
+        assert value['incidentStatus'] == 'on_scene' and value['service'] == 'police'
+        assert value['location']['houseNumber'] == '123' and value['location']['geocode']['latitude'] == 38.9
+        sent = v2_requests[-1]
+        assert [h['text'] for h in sent['history']] == [older['text'], stop['text']], 'history sorted oldest first'
+        assert sent['history'][1] == {'index': 1, 'secondsBeforeCurrent': 60, 'speaker': 'Car 12 (radio 1201)',
+            'talkgroup': 'talkgroup 3', 'earlierCallType': 'traffic_stop',
+            'earlierSummary': 'Traffic stop at 123 Main St.', 'text': stop['text']}
+        assert sent['current'] == {'speaker': 'Car 12 (radio 1201)', 'talkgroup': 'PD Main (talkgroup 3)', 'text': 'v2 on scene'}
+        assert sent['serviceContext'] == 'police'
+        count = len(geocode_calls) + len(place_calls)
+        status, value = v2('v2 unrelated', [stop])
+        assert status == 200 and value['locationSource'] is None, value
+        assert all(v is None for v in value['location'].values()), value
+        assert len(geocode_calls) + len(place_calls) == count, 'dropped locations are not geocoded'
+        # An invented inherited address is dropped; the linked call's real one is used instead.
+        status, value = v2('v2 invented', [stop])
+        assert value['locationSource'] == 'history' and value['location']['address'] == '123 Main St', value
+        assert v2('v2 unrelated', [stop])[1]['relatedCallId'] is None
+        status, value = v2('v2 mislabeled', [stop])
+        assert value['locationSource'] == 'history' and value['location']['address'] == '123 Main St'
+        status, value = v2('v2 own 9 Pine St', [stop])
+        assert value['locationSource'] == 'transmission' and value['location']['address'] == '9 Pine St'
+        assert value['relatedCallId'] == 'log_1'
+        status, value = v2('v2 no history', service=None)
+        assert status == 200 and value['callType'] == 'medical' and value['relatedCallId'] is None
+        # Linked but the model copied neither the address nor a specific type: the server
+        # extracts the related call's own location and takes its stored call type.
+        status, value = v2('v2 linked no location', [stop])
+        assert status == 200 and value['relatedCallId'] == 'log_1' and value['locationSource'] == 'history', value
+        assert value['callType'] == 'traffic_stop' and value['location']['geocode']['latitude'] == 38.9
+        status, value = v2('v2 linked no location', [dict(stop, callType='medical')])
+        assert value['callType'] == 'other', 'a stored type not allowed on the channel is not inherited'
+        assert v2('v2 bad index', [stop])[0] == 502
+        assert v2('v2 bad source', [stop])[0] == 502
+        for body in [{}, {'transmission': None}, {'transmission': {'text': ' '}}, {'transmission': {'text': 'x' * 2001}},
+                     {'transmission': {'text': 'ok', 'timestamp': 'not a time'}},
+                     {'transmission': {'text': 'ok', 'sourceAlias': 'a' * 101}},
+                     {'transmission': {'text': 'ok'}, 'history': [stop] * 11},
+                     {'transmission': {'text': 'ok'}, 'history': [dict(stop, text='x' * 2000)] * 4},
+                     {'transmission': {'text': 'ok'}, 'history': [None]},
+                     {'transmission': {'text': 'ok'}, 'history': [{'id': 'a', 'text': ''}]},
+                     {'transmission': {'text': 'ok', 'timestamp': '2026-11-28T14:00:00Z'}, 'history': [stop]},
+                     {'transmission': {'text': 'ok'}, 'service': 'ems'},
+                     {'transmission': {'text': 'ok'}, 'defaultCity': 'Salem, NH'}]:
+            assert request(body, '/v2/transmission')[0] == 400, body
+        print('PASS: /v2/transmission history linking, inherited-location checks, radio identities, ordering and validation')
         # Per-request defaults apply to lookups only and never leak into another request.
         for route, text in [('/transmission', 'traffic stop'), ('/address', '123 Main St')]:
             for city in (['Derry', 'Windham'] if route == '/transmission' else ['Hudson', 'Londonderry']):

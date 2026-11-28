@@ -22,13 +22,26 @@ public sealed record TransmissionResponse(string CallType, string? Service, stri
     string? IncidentStatus, AddressResponse Location);
 public sealed record EmptyTransmissionResponse;
 
+/// <summary>The newest call, analyzed by <c>/v2/transmission</c>.</summary>
+public sealed record TransmissionCall(string? Text, string? Timestamp = null, long? SourceId = null,
+    string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null);
+/// <summary>An earlier call on the same channel, given as context. CallType/Summary are the client's earlier result.</summary>
+public sealed record HistoryCall(string? Id, string? Text, string? Timestamp = null, long? SourceId = null,
+    string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null,
+    string? CallType = null, string? Summary = null);
+public sealed record TransmissionV2Request(TransmissionCall? Transmission, IReadOnlyList<HistoryCall>? History = null,
+    string? Service = null, string? DefaultCity = null, string? DefaultState = null);
+public sealed record TransmissionV2Response(string CallType, string? Service, string Summary,
+    string? IncidentStatus, AddressResponse Location, string? RelatedCallId, string? LocationSource);
+
 public sealed class TransmissionOperationFilter : IOperationFilter
 {
-    internal static OpenApiSchema ResponseSchema(OperationFilterContext context, bool allowNull = false)
+    internal static OpenApiSchema ResponseSchema(OperationFilterContext context, bool allowNull = false,
+        Type? responseType = null)
     {
         var choices = new List<IOpenApiSchema>
         {
-            context.SchemaGenerator.GenerateSchema(typeof(TransmissionResponse), context.SchemaRepository),
+            context.SchemaGenerator.GenerateSchema(responseType ?? typeof(TransmissionResponse), context.SchemaRepository),
             new OpenApiSchema { Type = JsonSchemaType.Object, MaxProperties = 0, AdditionalPropertiesAllowed = false }
         };
         if (allowNull) choices.Add(new OpenApiSchema { Type = JsonSchemaType.Null });
@@ -37,8 +50,14 @@ public sealed class TransmissionOperationFilter : IOperationFilter
 
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
-        if (context.ApiDescription.RelativePath != "transmission") return;
-        operation.Responses!["200"].Content!["application/json"].Schema = ResponseSchema(context);
+        var type = context.ApiDescription.RelativePath switch
+        {
+            "transmission" => typeof(TransmissionResponse),
+            "v2/transmission" => typeof(TransmissionV2Response),
+            _ => null
+        };
+        if (type is null) return;
+        operation.Responses!["200"].Content!["application/json"].Schema = ResponseSchema(context, responseType: type);
     }
 }
 
