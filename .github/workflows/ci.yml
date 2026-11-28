@@ -48,6 +48,10 @@ jobs:
         run: python3 scripts/test_address_endpoint.py
         timeout-minutes: 10
 
+      - name: Whisper model switching tests
+        run: python3 scripts/test_model_switch.py
+        timeout-minutes: 5
+
       - name: Street fallback tests
         run: python3 scripts/test_street_fallback.py
         timeout-minutes: 10
