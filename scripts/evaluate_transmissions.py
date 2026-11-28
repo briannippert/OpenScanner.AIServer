@@ -137,16 +137,18 @@ else:
                                          (result['location'].get(k) or '').lower() == v.lower()
                                          for k, v in case['location'].items())
             summary = (result.get('summary') or '')
-            related = next((h for h in body['history'] if h['id'] == result.get('relatedCallId')), None)
-            sources = [body['transmission']['text'], related and related['text'],
-                       *(h.get('sourceAlias') for h in body['history']), body['transmission'].get('sourceAlias')]
-            missing = ungrounded(summary, sources)
-            checks['grounded'] = not missing
             if case.get('summaryMustMention') or case.get('summaryMustNotMention'):
                 checks['mentions'] = (all(m.lower() in summary.lower() for m in case.get('summaryMustMention', [])) and
                                       not any(m.lower() in summary.lower() for m in case.get('summaryMustNotMention', [])))
         elif not chatter_ok:
             checks['callType'] = False
+        if is_incident:
+            # Every reported incident is checked, including chatter the model wrongly turned into one.
+            related = next((h for h in body['history'] if h['id'] == result.get('relatedCallId')), None)
+            sources = [body['transmission']['text'], related and related['text'],
+                       *(h.get('sourceAlias') for h in body['history']), body['transmission'].get('sourceAlias')]
+            missing = ungrounded(result.get('summary'), sources)
+            checks['grounded'] = not missing
         passed = all(checks.values())
         results.append(case | {'request': body, 'result': result, 'checks': checks, 'passed': passed,
                                'seconds': seconds, 'ungrounded': missing})

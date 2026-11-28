@@ -402,6 +402,8 @@ Example response (coordinates omitted):
 Response behavior:
 
 - Routine chatter such as "copy", "I'm out", and "roger" returns HTTP 200 with `{}`, and no geocoder is called.
+- A small model sometimes answers chatter with one of its prompt examples ("Traffic stop at Taco Bell, ..."). A summary that repeats an example's business, street or plate that the transmission does not contain is treated as chatter.
+- `placeName` is cleared when it is a radio unit ("Rescue 2") or only an incident description ("Chest pain").
 - Missing fields are null. A substantive call can have metadata without a location, such as a medical complaint.
 - The model classifies the first incident mentioned. Classifications and summaries are model interpretations.
 - `incidentStatus` is `dispatched`, `en_route`, `on_scene`, `cleared`, or null, based on explicit statements.
@@ -784,7 +786,14 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 ```
 
 - `tests/transmission_support_cases.json` holds transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
-- On the November 2026 snapshot with `qwen3:4b`, 29 of 30 classifications matched (21/22 development, 8/8 held out) and all 30 responses matched the JSON Schema. The known mismatch is a non-injury fall requesting assistance, classified as `welfare_check` instead of `public_assistance`. This measures one small sample, not production accuracy.
+- Results with `qwen3:4b` on the 28 November 2026 support package. These are small samples, not production accuracy:
+
+  | Set | Before the Phase 2 fixes | After |
+  |---|---|---|
+  | v1, 30 single calls | 27/30 (20/22 development, 7/8 held out) | 30/30 |
+  | v2, 53 call sequences | 28/53 (22/41, 6/12) | 30/53 (23/41, 7/12) |
+
+  All three v1 misses were stated motor-vehicle accidents classified as `other`, because the crash-notification rule was applied to every accident. In v2, the remaining errors are mostly linking a new dispatch to an unrelated earlier call, and chatter read as an incident. Linked v2 calls averaged 11.5 s on an 8 GB GTX 1070 shared with two Whisper instances. Turning on `ContextThink` got every case right on a 3-case synthetic check but took about 80 s per call, which is too slow for live traffic on that card.
 - Each case also reports whether the summary is grounded (see below), without failing on it.
 
 **Call sequences (`/v2/transmission`)**

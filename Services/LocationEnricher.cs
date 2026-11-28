@@ -20,6 +20,11 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             placeName = fields["placeName"] = null;
             logger.LogWarning("Discarded a place name absent from the transmission");
         }
+        if (!string.IsNullOrWhiteSpace(placeName) && NotAPlace(placeName))
+        {
+            placeName = fields["placeName"] = null;
+            logger.LogWarning("Discarded a place name that is a radio unit or an incident description");
+        }
         var numberedStreet = !string.IsNullOrWhiteSpace(fields["houseNumber"]) &&
             !string.IsNullOrWhiteSpace(fields["street"]);
         var usePlaceLookup = !numberedStreet && !string.IsNullOrWhiteSpace(placeName) && placeName.Length <= 500;
@@ -104,6 +109,26 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
     private static bool ContainsLocality(string address, string value) =>
         address.Split(',').Skip(1).Any(part =>
             Regex.IsMatch(part, @"\b" + Regex.Escape(value) + @"\b", RegexOptions.IgnoreCase));
+
+    private static readonly HashSet<string> IncidentWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chest", "pain", "breathing", "difficulty", "problem", "problems", "motor", "vehicle", "collision",
+        "accident", "crash", "mva", "mvc", "rollover", "fire", "alarm", "smoke", "detector", "activation",
+        "medical", "fall", "sick", "person", "traffic", "stop", "call", "lockout", "odor", "gas", "structure",
+        "complaint", "lift", "assist", "injury", "unconscious", "cardiac", "arrest", "seizure", "overdose",
+        "a", "an", "the", "of", "for", "with"
+    };
+    private static readonly Regex RadioUnit = new(
+        @"^(?:engine|rescue|medic|ambulance|tower|ladder|truck|squad|car|battalion|chief|unit|forestry|tanker|utility)\s*\d+[a-z]?(?:\s*,\s*.+)?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>A radio unit ("Rescue 2") or an incident description ("Chest pain") is not a place.</summary>
+    internal static bool NotAPlace(string name)
+    {
+        if (RadioUnit.IsMatch(name.Trim())) return true;
+        var words = Regex.Matches(name, @"[\p{L}\p{N}]+").Select(m => m.Value).ToArray();
+        return words.Length > 0 && words.All(IncidentWords.Contains);
+    }
 
     internal static bool Mentioned(string name, string text)
     {

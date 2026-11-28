@@ -87,6 +87,21 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     internal static string NormalizeRadioAddress(string text) =>
         UnitToFireAlarm.Replace(FireAlarmAddressing.Replace(text, "Dispatch"), "$1Dispatch");
 
+    /// <summary>
+    /// Distinctive names and plates from the prompt examples. A small model sometimes answers
+    /// routine chatter with an example's result ("Traffic stop at Taco Bell, ..."). Output that
+    /// contains one of these when the input does not is copied, not extracted.
+    /// </summary>
+    internal static readonly string[] ExamplePhrases =
+        ["Taco Bell", "Burger King", "Dollar Tree", "Market Basket", "Kelly Road", "Garabedian",
+         "Woodmeadow", "Shepherd Ave", "677-51-John-4", "123-Adam-Bravo-4", "Victor, Yankee Yankee"];
+
+    /// <summary>True when <paramref name="output"/> repeats a prompt example absent from every input.</summary>
+    internal static bool EchoesExample(string? output, params string?[] inputs) =>
+        !string.IsNullOrWhiteSpace(output) && ExamplePhrases.Any(phrase =>
+            output.Contains(phrase, StringComparison.OrdinalIgnoreCase) &&
+            !inputs.Any(i => i is not null && i.Contains(phrase, StringComparison.OrdinalIgnoreCase)));
+
     public async Task<Dictionary<string, string?>> ExtractAsync(string text, CancellationToken cancellationToken)
     {
         using var result = await GenerateAsync(LocationInstructions, NormalizeRadioAddress(text), Schema, 512, cancellationToken);
@@ -138,8 +153,11 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             Do not invent an alarm from a business or plate. security_alarm requires an actual
             alarm report. A plate lookup alone without a stop or location is not enough to infer a stop;
             explicit theft, crash, alarm or other incident context takes precedence over this shorthand.
-            A crash/accident notification is a substantive notification/follow-up, not a traffic
-            stop and not a crash reported at the notification address. Classify it as other.
+            A crash notification (an automatic crash notification or a "crash notification" message)
+            is a substantive notification/follow-up, not a traffic stop and not a crash reported at
+            the notification address. Classify it as other. This applies only to the notification
+            wording: a reported, dispatched or attended motor vehicle accident, MVA, MVC, collision or
+            rollover, including on a highway or ramp, is traffic_collision.
             "184. In the area, 16 Garabedian for a crash notification." -> callType other,
             summary "In the area of 16 Garabedian for a crash notification.", address
             "16 Garabedian", houseNumber "16", street "Garabedian", placeName null.
@@ -342,7 +360,8 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         using var result = await GenerateAsync(TransmissionInstructions, input, schema, 768, cancellationToken);
         if (result.RootElement.ValueKind != JsonValueKind.Object || result.RootElement.EnumerateObject().Count() != properties.Count)
             throw new JsonException("Unexpected transmission schema.");
-        return FinalizeTransmission(ReadStrings(result.RootElement, properties.Keys), service);
+        var values = FinalizeTransmission(ReadStrings(result.RootElement, properties.Keys), service);
+        return values is not null && EchoesExample(values["summary"], text) ? null : values;
     }
 
     /// <summary>
@@ -405,7 +424,9 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         if (source is not (null or TransmissionSource or HistorySource))
             throw new JsonException("Unexpected location source.");
         var finished = FinalizeTransmission(values, service);
-        return finished is null ? null : new ContextExtraction(finished, relatedIndex, source);
+        if (finished is null || EchoesExample(finished["summary"], [current.Text, .. history.Select(h => h.Text)]))
+            return null;
+        return new ContextExtraction(finished, relatedIndex, source);
     }
 
     private static string? Identity(string? alias, long? id, string kind)
