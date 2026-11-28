@@ -268,6 +268,10 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
         _logger.LogInformation("Starting {Count} whisper-server instance(s) for model '{Model}' ({ModelPath})",
             missing, pool.Model, modelPath);
 
+        // Free GPU memory for this model before launching it. Evicting only after the new
+        // model is ready needs memory for both at once, which a small card doesn't have.
+        if (missing > 0) await EnforceResidentLimitAsync(keep: pool.Model, makeRoom: true);
+
         var started = new List<WhisperInstance>();
         try
         {
@@ -366,13 +370,20 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
             $"Last output:\n{instance.StderrTail()}");
     }
 
-    private async Task EnforceResidentLimitAsync(string? keep)
+    /// <summary>
+    /// Evicts least-recently-used idle models until at most MaxResidentModels are resident.
+    /// With <paramref name="makeRoom"/>, <paramref name="keep"/> is about to load, so it counts
+    /// as resident and the others must fit beside it.
+    /// </summary>
+    private async Task EnforceResidentLimitAsync(string? keep, bool makeRoom = false)
     {
-        if (_pools.Values.Count(p => p.Ready) <= MaxResidentModels) return;
+        int Resident() => _pools.Values.Count(p => p.Ready &&
+            !(makeRoom && string.Equals(p.Model, keep, StringComparison.OrdinalIgnoreCase))) + (makeRoom ? 1 : 0);
+        if (Resident() <= MaxResidentModels) return;
         await _evictLock.WaitAsync();
         try
         {
-            while (_pools.Values.Count(p => p.Ready) > MaxResidentModels)
+            while (Resident() > MaxResidentModels)
             {
                 // Evict the least-recently-used idle pool that isn't the one being kept.
                 // A pool with requests in flight is skipped; ReleaseAsync retries later.
@@ -386,7 +397,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
                 if (victim == null) break;
                 _pools.TryRemove(new KeyValuePair<string, ModelPool>(victim.Model, victim));
                 _logger.LogInformation("Evicting model '{Model}' to stay within {Max} resident models", victim.Model, MaxResidentModels);
-                KillPool(victim);
+                await KillPoolAsync(victim);
             }
         }
         finally
@@ -419,6 +430,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
         finally { FreePort(inst.Port); inst.Process.Dispose(); }
     }
 
+    /// <summary>Stops a pool at shutdown without waiting for its processes to exit.</summary>
     private void KillPool(ModelPool pool)
     {
         WhisperInstance[] instances;
@@ -429,6 +441,36 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
             pool.Ready = false;
         }
         foreach (var inst in instances) DisposeInstance(inst);
+    }
+
+    /// <summary>Stops an evicted pool and waits for its processes to exit, so their GPU memory is free.</summary>
+    private async Task KillPoolAsync(ModelPool pool)
+    {
+        WhisperInstance[] instances;
+        lock (pool.Sync)
+        {
+            instances = pool.Instances;
+            pool.Instances = [];
+            pool.Ready = false;
+        }
+        foreach (var inst in instances)
+        {
+            try
+            {
+                if (!inst.Process.HasExited)
+                {
+                    inst.Process.Kill(entireProcessTree: true);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await inst.Process.WaitForExitAsync(timeout.Token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning("whisper-server on port {Port} did not exit within 10s of eviction", inst.Port);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Failed to kill whisper-server on port {Port}", inst.Port); }
+            finally { FreePort(inst.Port); inst.Process.Dispose(); }
+        }
     }
 
     private static string SafeExitCode(Process process)
