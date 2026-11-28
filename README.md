@@ -792,19 +792,19 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 ```bash
 # 1. Propose sequences: each is a call plus the earlier calls on its channel within 15 minutes.
 python3 scripts/build_sequence_cases.py /tmp/openscanner-transmissions.db /tmp/sequence-draft.json
-# 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true,
-#    and append the reviewed cases to tests/transmission_sequence_cases.json.
+# 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true.
 # 3. Score them.
-python3 scripts/evaluate_transmissions.py --v2 /tmp/openscanner-transmissions.db \
-  http://127.0.0.1:8090 /tmp/sequence-evaluation.json
+python3 scripts/evaluate_transmissions.py --v2 --cases /tmp/sequence-draft.json \
+  /tmp/openscanner-transmissions.db http://127.0.0.1:8090 /tmp/sequence-evaluation.json
 ```
 
 - The builder samples follow-ups, new incidents on a busy channel, chatter after an incident, and calls with no location, in a stable order, and holds out at most a quarter of them (default 55 cases, 15 held out). Labels are pre-filled from the insights OpenScanner already stored, which are model output: review every one.
-- The draft JSON holds IDs and labels only and can be committed. The `.review.md` file holds transcripts and must not be committed.
+- The `.review.md` file holds transcripts and must not be committed. The labels JSON holds no transcripts, but its location and summary labels name the addresses of real calls, so keep it with the support package rather than in a public repository. `tests/transmission_sequence_cases.json` is the default only for private forks.
+- A label can be one value, a list of accepted values, or `"any"` to skip that check. For `callType`, `null` means routine chatter, and a list containing `null` accepts either chatter or one of the listed types. A `null` location field must come back null. Each case can carry a `note` explaining the label.
 - Requests are built the way OpenScanner is expected to build them: radio and talkgroup aliases from the `aliases` table, and the stored `callType` and `summary` of each history call. Older databases without `speakerChain`, insights or aliases still work.
 - Scores are reported per split for: chatter vs. substantive, `callType`, `relatedCallId`, `locationSource`, location fields, summary grounding, required and forbidden summary words (`summaryMustMention`, `summaryMustNotMention`), response shape, and p50/p95 latency. Unreviewed cases are skipped unless `--include-drafts` is passed.
 - **Grounding** is a heuristic check that every number and proper-noun-like word in a summary appears in the current call, the related call, or a radio alias. It catches invented house numbers, units and names, not paraphrase errors.
-- `tests/transmission_sequence_cases.json` is empty until a support package has been labeled, so no v2 baseline is recorded yet.
+- `tests/transmission_sequence_cases.json` stays empty in this repository for the reason above.
 
 **Comparing configurations**
 

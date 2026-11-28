@@ -159,6 +159,17 @@ assert timed.returncode == 1 and len(timed_report) == 3, timed.stdout + timed.st
 assert not timed_report['c1']['passed'] and 'request failed' in timed_report['c1']['result']['error']
 assert timed_report['f1']['passed']
 slow.clear()
+# Lists, "any" and null in labels.
+flexible = [dict(labels[0], callType=['alarm', 'fire'], relatedCallId=['d1', 'a1'], locationSource='any',
+                 location={'address': '16 shepherd ave', 'placeName': None}),
+            dict(labels[1], callType=['traffic_collision', None]),   # medical result: wrong type
+            dict(labels[2], callType=[None, 'other'])]               # {} result: chatter accepted
+labels_path.write_text(json.dumps(flexible))
+flex = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'rf.json')],
+                      capture_output=True, text=True)
+flex_report = {r['current']: r for r in json.loads((root / 'rf.json').read_text())}
+assert flex_report['f1']['passed'] and 'locationSource' not in flex_report['f1']['checks'], flex_report['f1']
+assert not flex_report['n1']['checks']['callType'] and flex_report['c1']['passed'], flex_report
 # Unreviewed drafts are skipped by default.
 labels_path.write_text(json.dumps([dict(labels[0], reviewed=False)]))
 skipped = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'r2.json')],

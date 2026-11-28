@@ -118,15 +118,23 @@ else:
         service = case.get('service') or service_hint(current['alphaTag'], current['description'])
         body = v2_request(calls, case['current'], case['history'], service, args.default_city, args.default_state)
         result, seconds = post('/v2/transmission', body)
-        substantive = case.get('callType') is not None
-        checks = {'chatter': (result == {}) == (not substantive),
+        expected = case.get('callType')
+        # Labels may be one value, a list of accepted values (None in it accepts chatter), or "any".
+        chatter_ok = expected is None or expected == 'any' or (isinstance(expected, list) and None in expected)
+        incident_ok = expected is not None and expected != [None]
+        failed_request = 'httpStatus' in result
+        is_incident = bool(result) and not failed_request
+        checks = {'chatter': not failed_request and (chatter_ok if result == {} else incident_ok),
                   'shape': shape_ok(result, ('relatedCallId', 'locationSource'))}
-        if substantive and result and 'httpStatus' not in result:
-            checks['callType'] = result.get('callType') == case['callType']
-            checks['relatedCallId'] = result.get('relatedCallId') == case.get('relatedCallId')
-            checks['locationSource'] = result.get('locationSource') == case.get('locationSource')
+        missing = []
+        if is_incident and incident_ok:
+            for metric, label in (('callType', expected), ('relatedCallId', case.get('relatedCallId')),
+                                  ('locationSource', case.get('locationSource'))):
+                if label != 'any':
+                    checks[metric] = result.get(metric) in label if isinstance(label, list) else result.get(metric) == label
             if case.get('location'):
-                checks['location'] = all((result['location'].get(k) or '').lower() == v.lower()
+                checks['location'] = all(result['location'].get(k) is None if v is None else
+                                         (result['location'].get(k) or '').lower() == v.lower()
                                          for k, v in case['location'].items())
             summary = (result.get('summary') or '')
             related = next((h for h in body['history'] if h['id'] == result.get('relatedCallId')), None)
@@ -137,11 +145,11 @@ else:
             if case.get('summaryMustMention') or case.get('summaryMustNotMention'):
                 checks['mentions'] = (all(m.lower() in summary.lower() for m in case.get('summaryMustMention', [])) and
                                       not any(m.lower() in summary.lower() for m in case.get('summaryMustNotMention', [])))
-        elif substantive:
+        elif not chatter_ok:
             checks['callType'] = False
         passed = all(checks.values())
         results.append(case | {'request': body, 'result': result, 'checks': checks, 'passed': passed,
-                               'seconds': seconds, 'ungrounded': missing if substantive and 'grounded' in checks else []})
+                               'seconds': seconds, 'ungrounded': missing})
         Path(args.report).write_text(json.dumps(results, indent=2) + '\n')
         failed = [k for k, v in checks.items() if not v]
         print('PASS' if passed else 'FAIL', case['current'], case.get('kind', ''),
