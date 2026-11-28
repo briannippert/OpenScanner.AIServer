@@ -84,15 +84,20 @@ class Calls:
         at = parse_time(call['timestamp'])
         if at is None:
             return []
+        # A text range on the (alphaTag, timestamp) index, one second wider than the window
+        # because stored timestamps vary in fractional digits; the exact window is applied below.
+        low = (at - WINDOW - timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        high = (at + timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        channel = 'alphaTag = ?' if call['alphaTag'] is not None else 'alphaTag IS ?'
         rows = self.db.execute(
-            f'SELECT {self._select()} FROM transmissions WHERE alphaTag IS ? AND ABS(frequency - ?) < 0.0005 '
-            "AND id != ? AND transcription IS NOT NULL AND TRIM(transcription) != '' "
-            'ORDER BY timestamp DESC LIMIT 200',
-            (call['alphaTag'], call['frequency'] or 0, call['id'])).fetchall()
+            f'SELECT {self._select()} FROM transmissions WHERE {channel} AND timestamp >= ? AND timestamp <= ? '
+            "AND ABS(frequency - ?) < 0.0005 AND id != ? AND transcription IS NOT NULL AND TRIM(transcription) != '' "
+            'ORDER BY timestamp DESC',
+            (call['alphaTag'], low, high, call['frequency'] or 0, call['id'])).fetchall()
         result = []
         for row in rows:
             t = parse_time(row['timestamp'])
-            if t is not None and at - WINDOW <= t <= at:
+            if t is not None and at - WINDOW <= t < at:
                 result.append(dict(row))
             if len(result) == limit:
                 break

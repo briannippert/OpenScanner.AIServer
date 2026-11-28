@@ -223,6 +223,9 @@ If a `whisper-server` process exits unexpectedly, the next request for that mode
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
 | `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
+| `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
+| `ContextThink` | `false` | Turns on Qwen3 thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
+| `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
 | `ReservedVramMb` | `3500` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
 Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and Qwen3 thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
@@ -399,6 +402,8 @@ Example response (coordinates omitted):
 Response behavior:
 
 - Routine chatter such as "copy", "I'm out", and "roger" returns HTTP 200 with `{}`, and no geocoder is called.
+- A small model sometimes answers chatter with one of its prompt examples ("Traffic stop at Taco Bell, ..."). A summary that repeats an example's business, street or plate that the transmission does not contain is treated as chatter.
+- `placeName` is cleared when it is a radio unit ("Rescue 2") or only an incident description ("Chest pain").
 - Missing fields are null. A substantive call can have metadata without a location, such as a medical complaint.
 - The model classifies the first incident mentioned. Classifications and summaries are model interpretations.
 - `incidentStatus` is `dispatched`, `en_route`, `on_scene`, `cleared`, or null, based on explicit statements.
@@ -782,7 +787,14 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 ```
 
 - `tests/transmission_support_cases.json` holds transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
-- On the November 2026 snapshot with `qwen3:4b`, 29 of 30 classifications matched (21/22 development, 8/8 held out) and all 30 responses matched the JSON Schema. The known mismatch is a non-injury fall requesting assistance, classified as `welfare_check` instead of `public_assistance`. This measures one small sample, not production accuracy.
+- Results with `qwen3:4b` on the 28 November 2026 support package. These are small samples, not production accuracy:
+
+  | Set | Before the Phase 2 fixes | After |
+  |---|---|---|
+  | v1, 30 single calls | 27/30 (20/22 development, 7/8 held out) | 30/30 |
+  | v2, 53 call sequences | 28/53 (22/41, 6/12) | 30/53 (23/41, 7/12) |
+
+  All three v1 misses were stated motor-vehicle accidents classified as `other`, because the crash-notification rule was applied to every accident. In v2, the remaining errors are mostly linking a new dispatch to an unrelated earlier call, and chatter read as an incident. Linked v2 calls averaged 11.5 s on an 8 GB GTX 1070 shared with two Whisper instances. Turning on `ContextThink` got every case right on a 3-case synthetic check but took about 80 s per call, which is too slow for live traffic on that card.
 - Each case also reports whether the summary is grounded (see below), without failing on it.
 
 **Call sequences (`/v2/transmission`)**
@@ -790,19 +802,33 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 ```bash
 # 1. Propose sequences: each is a call plus the earlier calls on its channel within 15 minutes.
 python3 scripts/build_sequence_cases.py /tmp/openscanner-transmissions.db /tmp/sequence-draft.json
-# 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true,
-#    and append the reviewed cases to tests/transmission_sequence_cases.json.
+# 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true.
 # 3. Score them.
-python3 scripts/evaluate_transmissions.py --v2 /tmp/openscanner-transmissions.db \
-  http://127.0.0.1:8090 /tmp/sequence-evaluation.json
+python3 scripts/evaluate_transmissions.py --v2 --cases /tmp/sequence-draft.json \
+  /tmp/openscanner-transmissions.db http://127.0.0.1:8090 /tmp/sequence-evaluation.json
 ```
 
 - The builder samples follow-ups, new incidents on a busy channel, chatter after an incident, and calls with no location, in a stable order, and holds out at most a quarter of them (default 55 cases, 15 held out). Labels are pre-filled from the insights OpenScanner already stored, which are model output: review every one.
-- The draft JSON holds IDs and labels only and can be committed. The `.review.md` file holds transcripts and must not be committed.
+- The `.review.md` file holds transcripts and must not be committed. The labels JSON holds no transcripts, but its location and summary labels name the addresses of real calls, so keep it with the support package rather than in a public repository. `tests/transmission_sequence_cases.json` is the default only for private forks.
+- A label can be one value, a list of accepted values, or `"any"` to skip that check. For `callType`, `null` means routine chatter, and a list containing `null` accepts either chatter or one of the listed types. A `null` location field must come back null. Each case can carry a `note` explaining the label.
 - Requests are built the way OpenScanner is expected to build them: radio and talkgroup aliases from the `aliases` table, and the stored `callType` and `summary` of each history call. Older databases without `speakerChain`, insights or aliases still work.
 - Scores are reported per split for: chatter vs. substantive, `callType`, `relatedCallId`, `locationSource`, location fields, summary grounding, required and forbidden summary words (`summaryMustMention`, `summaryMustNotMention`), response shape, and p50/p95 latency. Unreviewed cases are skipped unless `--include-drafts` is passed.
 - **Grounding** is a heuristic check that every number and proper-noun-like word in a summary appears in the current call, the related call, or a radio alias. It catches invented house numbers, units and names, not paraphrase errors.
-- `tests/transmission_sequence_cases.json` is empty until a support package has been labeled, so no v2 baseline is recorded yet.
+- `tests/transmission_sequence_cases.json` stays empty in this repository for the reason above.
+
+**Comparing configurations**
+
+`scripts/compare_configs.py` runs the evaluations once per configuration, each on its own server started from `bin/Debug` with Whisper disabled, and prints one table: pass counts per split, each metric, and p50/p95 latency. Models loaded in Ollama are unloaded before each configuration so timings are comparable. A model that is not installed is reported instead of being downloaded.
+
+```bash
+dotnet build
+python3 scripts/compare_configs.py /tmp/openscanner-transmissions.db /tmp/compare \
+  --config baseline \
+  --config think Address__ContextThink=true Address__TimeoutSeconds=600 \
+  --config 8b Address__Model=qwen3:8b Address__ContextModel=qwen3:8b
+```
+
+Latency depends on whether the model fits in GPU memory next to Whisper. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). Compare configurations on the hardware they will run on.
 
 To isolate classification from network availability, point the geocoding endpoints of an evaluation-only server at an unused local port. Location extraction is still checked, and geocoding returns null. Receiver and channel coordinates in the database are not incident coordinates and must not be used as such.
 

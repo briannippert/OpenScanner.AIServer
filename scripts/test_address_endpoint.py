@@ -11,6 +11,7 @@ fields = ['placeName', 'address','houseNumber','street','unit','city','state','p
 geocode_calls = []
 place_calls = []
 v2_requests = []
+model_calls = []
 class Backend(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         query = parse_qs(urlparse(self.path).query)
@@ -73,7 +74,11 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 raw+=self.rfile.read(size); self.rfile.read(2)
         else: raw=self.rfile.read(int(self.headers['Content-Length']))
         data=json.loads(raw)
-        assert self.path == '/api/chat' and data['think'] is False and data['stream'] is False
+        model_calls.append({k: data[k] for k in ('model', 'think')} | {'num_predict': data['options']['num_predict'],
+                            'contextual': 'relatedCallIndex' in data['format']['required']})
+        # Thinking is only ever enabled for /v2/transmission on the experiment server.
+        assert self.path == '/api/chat' and data['stream'] is False
+        assert data['think'] is False or (data['model'] == 'think-model' and 'relatedCallIndex' in data['format']['required'])
         contextual = 'relatedCallIndex' in data['format']['required']
         assert data['options']['num_ctx'] == (8192 if contextual else 4096)
         ranking = data['format']['required'] == ['selectedMatchIndex']
@@ -108,6 +113,13 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 result.update(callType='medical', summary='Patient having trouble breathing.')
             if text == 'v2 linked no location':
                 result.update(callType='other', summary='Car 12 update.', relatedCallIndex=0)
+            if text == 'v2 repeat, 123 Main St':
+                result.update(callType='traffic_stop', summary='Repeat of the stop at 123 Main St.', relatedCallIndex=0,
+                              locationSource='history', **inherited)
+            if text == 'v2 echo':
+                result.update(callType='traffic_stop', summary='Traffic stop at Taco Bell.', placeName='Taco Bell')
+            if text == 'v2 repeat no location, 123 Main St':
+                result.update(callType='traffic_stop', summary='Repeat of the stop.', relatedCallIndex=0)
             if text == 'v2 bad index': result.update(callType='other', summary='Update.', relatedCallIndex=5)
             if text == 'v2 bad source': result.update(callType='other', summary='Update.', locationSource='elsewhere')
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -140,11 +152,19 @@ class Backend(http.server.BaseHTTPRequestHandler):
                               houseNumber='9', street='Pine St', city='Concord', state='NH')
             if text.startswith('business '): result.update(callType='other', summary='Incident at a business.', placeName=text.removeprefix('business '))
             if text == 'welfare policy': result.update(callType='welfare_check', service='fire', summary='Check on a person.')
-            if text == 'alarm policy': result.update(callType='alarm', service='fire', summary='Residential motion alarm at 43 Woodmeadow Drive.', address='43 Woodmeadow Drive', houseNumber='43', street='Woodmeadow Drive')
+            if text == 'alarm policy, 43 Woodmeadow Drive': result.update(callType='alarm', service='fire', summary='Residential motion alarm at 43 Woodmeadow Drive.', address='43 Woodmeadow Drive', houseNumber='43', street='Woodmeadow Drive')
             if text == 'fire policy': result.update(callType='fire', service='fire', summary='Reported fire.')
             if text == 'medical policy': result.update(callType='medical', service='fire', summary='Medical complaint.')
             if text == 'security policy': result.update(callType='security_alarm', service='police', summary='Security alarm.')
             if text == 'bad-category': result.update(callType='invented', summary='Test')
+            if text == 'echo chatter':
+                result.update(callType='traffic_stop', summary='Traffic stop at Taco Bell, California, 677-51-John-4', placeName='Taco Bell')
+            if text == 'Rescue 2 at 9 Pine St for chest pain':
+                result.update(callType='medical', summary='Chest pain at 9 Pine St.', address='9 Pine St', houseNumber='9',
+                              street='Pine St', placeName='Rescue 2')
+            if text == 'chest pain at 9 Pine St':
+                result.update(callType='medical', summary='Chest pain at 9 Pine St.', address='9 Pine St', houseNumber='9',
+                              street='Pine St', placeName='Chest pain')
             content = '{}' if text == 'invalid' else json.dumps(result)
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
             self.wfile.write(json.dumps({'done': True, 'message': {'content': content}}).encode())
@@ -296,10 +316,10 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert transmission('welfare policy', 'fire')[1]['callType'] == 'public_assistance'
         assert transmission('welfare policy', 'police')[1]['callType'] == 'welfare_check'
         assert transmission('welfare policy')[1]['callType'] == 'public_assistance'
-        result = transmission('alarm policy', 'police')[1]
+        result = transmission('alarm policy, 43 Woodmeadow Drive', 'police')[1]
         assert result['service'] == 'police' and result['callType'] == 'security_alarm'
         assert result['location']['houseNumber'] == '43'
-        assert transmission('alarm policy', 'fire')[1]['callType'] == 'alarm'
+        assert transmission('alarm policy, 43 Woodmeadow Drive', 'fire')[1]['callType'] == 'alarm'
         assert transmission('security policy', 'fire')[1]['callType'] == 'other'
         assert transmission('fire policy', 'police')[1]['callType'] == 'other'
         assert transmission('medical policy', 'police')[1]['callType'] == 'other'
@@ -361,6 +381,19 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert value['callType'] == 'traffic_stop' and value['location']['geocode']['latitude'] == 38.9
         status, value = v2('v2 linked no location', [dict(stop, callType='medical')])
         assert value['callType'] == 'other', 'a stored type not allowed on the channel is not inherited'
+        # A location spoken now is credited to this call, even when the related call said it too.
+        status, value = v2('v2 repeat, 123 Main St', [stop])
+        assert value['locationSource'] == 'transmission' and value['relatedCallId'] == 'log_1', value
+        # The fallback extraction from the related call is credited to this call when it repeats the location.
+        status, value = v2('v2 repeat no location, 123 Main St', [stop])
+        assert value['locationSource'] == 'transmission' and value['location']['houseNumber'] == '123', value
+        # Copied prompt examples are treated as routine chatter.
+        assert v2('v2 echo', [stop]) == (200, {})
+        assert transmission('echo chatter', 'police') == (200, {})
+        # A radio unit or an incident description is never a place name.
+        for text in ['Rescue 2 at 9 Pine St for chest pain', 'chest pain at 9 Pine St']:
+            status, value = transmission(text, 'fire')
+            assert status == 200 and value['location']['placeName'] is None and value['location']['houseNumber'] == '9', value
         assert v2('v2 bad index', [stop])[0] == 502
         assert v2('v2 bad source', [stop])[0] == 502
         for body in [{}, {'transmission': None}, {'transmission': {'text': ' '}}, {'transmission': {'text': 'x' * 2001}},
@@ -520,4 +553,31 @@ with tempfile.TemporaryFile(mode='w+') as log:
         print('PASS: omitted street suffix accepted without changing a supplied suffix or street name')
         print('PASS: invented business rejection, explicit street precedence, and mismatched number/street rejection')
         print('PASS: 10 endpoint checks (validation, extraction, no address, invalid/truncated JSON, backend failure, timeout)')
+        # Experiment settings: v2 can use its own model with thinking; v1 and location calls keep the default.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0)); think_port = probe.getsockname()[1]
+        think_url = f'http://127.0.0.1:{think_port}'
+        think_env = dict(env, Address__ContextModel='think-model', Address__ContextThink='true', Address__ThinkTokens='1000',
+                         Whisper__BasePort=str(think_port + 1))
+        thinker = subprocess.Popen(['dotnet', 'bin/Debug/net10.0/OpenScanner.AIServer.dll', '--urls', think_url],
+                                   cwd=ROOT, env=think_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                try: urllib.request.urlopen(think_url + '/models'); break
+                except (urllib.error.URLError, ConnectionError): time.sleep(.1)
+            def post(route, payload):
+                req = urllib.request.Request(think_url + route, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req) as r: return json.load(r)
+            del model_calls[:]
+            post('/v2/transmission', {'transmission': {'text': 'v2 linked no location'}, 'service': 'police',
+                                      'history': [{'id': 'log_1', 'text': 'Car 12, traffic stop, 123 Main St.', 'callType': 'traffic_stop'}]})
+            post('/transmission', {'text': 'traffic stop', 'service': 'police'})
+            contextual = [c for c in model_calls if c['contextual']]
+            others = [c for c in model_calls if not c['contextual']]
+            assert contextual == [{'model': 'think-model', 'think': True, 'num_predict': 1024 + 1000, 'contextual': True}], model_calls
+            # The v2 location fallback and v1 both stay on the default model without thinking.
+            assert len(others) == 2 and all(c['model'] == 'qwen3:4b' and c['think'] is False for c in others), model_calls
+        finally:
+            thinker.terminate(); thinker.wait(timeout=10)
+        print('PASS: v2 experiment model/thinking settings apply only to /v2/transmission extraction')
     finally: app.terminate(); app.wait(timeout=10); backend.shutdown(); backend.server_close(); assets.cleanup()

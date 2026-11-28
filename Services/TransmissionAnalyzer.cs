@@ -47,10 +47,11 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         if (source is null && relatedText is not null)
         {
             var inherited = await extractor.ExtractAsync(relatedText, ct);
-            if (AttributeLocation(inherited, AddressExtractor.HistorySource, "", relatedText) == AddressExtractor.HistorySource)
+            // Credited to the current call when it repeats the same location.
+            if (AttributeLocation(inherited, AddressExtractor.HistorySource, currentText, relatedText) is { } found)
             {
                 foreach (var field in LocationFields) fields[field] = inherited[field];
-                source = AddressExtractor.HistorySource;
+                source = found;
             }
         }
         var location = await locations.EnrichAsync(fields,
@@ -73,9 +74,11 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         if (spoken.Count == 0 && string.IsNullOrWhiteSpace(fields["address"])) return null;
         bool In(string? text) => text is not null && spoken.Count > 0 &&
             spoken.All(v => LocationEnricher.Mentioned(v!, text));
+        // A location spoken in the current call wins, even when the related call said it too.
+        if (In(currentText)) return AddressExtractor.TransmissionSource;
         if (claimed == AddressExtractor.HistorySource)
-            return In(relatedText) ? AddressExtractor.HistorySource : In(currentText) ? AddressExtractor.TransmissionSource : null;
-        if (In(currentText) || spoken.Count == 0) return AddressExtractor.TransmissionSource;
+            return In(relatedText) ? AddressExtractor.HistorySource : null;
+        if (spoken.Count == 0) return AddressExtractor.TransmissionSource;
         // Labeled as spoken now but only found in the related call: it was inherited.
         return In(relatedText) ? AddressExtractor.HistorySource : null;
     }

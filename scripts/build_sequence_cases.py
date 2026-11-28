@@ -26,15 +26,21 @@ parser.add_argument('database')
 parser.add_argument('draft')
 parser.add_argument('--count', type=int, default=55, help='sequences to propose (default 55)')
 parser.add_argument('--holdout', type=int, default=15, help='how many of them are held out (default 15)')
+parser.add_argument('--since', help='only calls at or after this ISO date, e.g. 2026-11-01')
+parser.add_argument('--all', action='store_true', help='also consider calls OpenScanner has not analyzed')
 args = parser.parse_args()
 
 calls = Calls(open_db(args.database))
 if not {'transcription', 'alphaTag', 'frequency'} <= calls.tx_cols:
     sys.exit('This database has no transcribed transmissions.')
 
-rows = calls.db.execute(
-    "SELECT id FROM transmissions WHERE transcription IS NOT NULL AND TRIM(transcription) != '' "
-    'ORDER BY timestamp').fetchall()
+# By default only calls OpenScanner already analyzed: their stored results pre-fill the labels.
+analyzed = bool(calls.insight_cols) and not args.all
+query = ('SELECT t.id FROM transmissions t ' +
+         ('JOIN transmission_insights i ON i.transmissionId = t.id ' if analyzed else '') +
+         "WHERE t.transcription IS NOT NULL AND TRIM(t.transcription) != '' " +
+         ('AND t.timestamp >= ? ' if args.since else '') + 'ORDER BY t.timestamp')
+rows = calls.db.execute(query, (args.since,) if args.since else ()).fetchall()
 
 
 def kind(current, history, insight):
