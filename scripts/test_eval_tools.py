@@ -170,6 +170,12 @@ flex = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(moder
 flex_report = {r['current']: r for r in json.loads((root / 'rf.json').read_text())}
 assert flex_report['f1']['passed'] and 'locationSource' not in flex_report['f1']['checks'], flex_report['f1']
 assert not flex_report['n1']['checks']['callType'] and flex_report['c1']['passed'], flex_report
+# Transcript overrides replace stored text in the current call and its history.
+over = Calls(open_db(modern), {'f1': 'Engine 1 arrived, nothing showing.', 'd1': 'Engine 1, alarm at 16 Shepherd Ave.'})
+over_body = v2_request(over, 'f1', ['d1', 'a1'], 'fire')
+assert over_body['transmission']['text'] == 'Engine 1 arrived, nothing showing.'
+assert over_body['history'][0]['text'] == 'Engine 1, alarm at 16 Shepherd Ave.'
+assert [c['id'] for c in over.earlier(over.get('f1'))] == ['d1', 'a1'] and over.earlier(over.get('f1'))[0]['transcription'].startswith('Engine 1, alarm')
 # Unreviewed drafts are skipped by default.
 labels_path.write_text(json.dumps([dict(labels[0], reviewed=False)]))
 skipped = subprocess.run([*evaluate, '--v2', '--cases', str(labels_path), str(modern), url, str(root / 'r2.json')],

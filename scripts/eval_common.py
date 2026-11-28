@@ -56,8 +56,10 @@ def service_hint(alpha_tag, description):
 class Calls:
     """Read-only access to transmissions, their stored insights and radio aliases."""
 
-    def __init__(self, db):
+    def __init__(self, db, transcripts=None):
         self.db = db
+        # Optional {transmission id: text} replacing stored transcripts, e.g. a re-transcription.
+        self.transcripts = transcripts or {}
         self.tx_cols = columns(db, 'transmissions')
         self.insight_cols = columns(db, 'transmission_insights')
         self.has_aliases = bool(columns(db, 'aliases'))
@@ -71,7 +73,12 @@ class Calls:
         row = self.db.execute(f'SELECT {self._select()} FROM transmissions WHERE id=?', (call_id,)).fetchone()
         if row is None:
             raise ValueError('Missing transmission: ' + call_id)
-        return dict(row)
+        return self._override(dict(row))
+
+    def _override(self, row):
+        if row['id'] in self.transcripts:
+            row['transcription'] = self.transcripts[row['id']]
+        return row
 
     def insight(self, call_id):
         if not self.insight_cols:
@@ -98,7 +105,7 @@ class Calls:
         for row in rows:
             t = parse_time(row['timestamp'])
             if t is not None and at - WINDOW <= t < at:
-                result.append(dict(row))
+                result.append(self._override(dict(row)))
             if len(result) == limit:
                 break
         return list(reversed(result))

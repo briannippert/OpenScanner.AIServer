@@ -830,6 +830,33 @@ python3 scripts/compare_configs.py /tmp/openscanner-transmissions.db /tmp/compar
 
 Latency depends on whether the model fits in GPU memory next to Whisper. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). Compare configurations on the hardware they will run on.
 
+**Whisper vocabulary**
+
+`scripts/evaluate_vocabulary.py` measures whether putting a channel's own names in the Whisper prompt improves transcripts. There are no human transcripts, so it uses calls the geocoder matched to a numbered address and counts a transcript correct when it contains that street's name. Each channel's vocabulary (its named radio aliases and the 25 streets most often geocoded on it) is built only from calls before `--split`, and every test call must be later, so no call can put its own street in its prompt.
+
+```bash
+python3 scripts/evaluate_vocabulary.py /tmp/openscanner-transmissions.db /path/to/recordings \
+  http://127.0.0.1:8090 /tmp/street_cases.json /tmp/vocabulary.json --gazetteer data/gazetteer
+```
+
+On 120 Salem Fire and Police calls from 15–28 November 2026 (`large-v3-turbo-q5_0`, vocabulary from 20 October to 14 November):
+
+| Whisper prompt | Street name correct | Street in the vocabulary | Street not in it |
+|---|---|---|---|
+| OpenScanner's built-in prompt | 87/120 | 36/53 | 51/67 |
+| Built-in prompt + vocabulary | 89/120 | 39/53 | 50/67 |
+| Channel prompt (below) | 90/120 | 39/53 | 51/67 |
+
+The gains are names Whisper otherwise misspells ("Pellum Road" to Pelham Road, "styles road" to Stiles Road, "S.B." to South Broadway). The channel prompt broke none of the 120. Neither prompt's text appeared in transcripts of 100 clips under 3 seconds, where Whisper is most prone to repeating its prompt. The effect is small and limited to streets in the vocabulary, which covered 53 of the 120 test streets.
+
+The channel prompt replaces the generic one. OpenScanner can build it per channel and send it as `prompt`, so no server change is needed:
+
+```
+<channel name> dispatch. <Fire|Police> radio. <named radio aliases>, <25 most frequent streets on the channel, spelled as in the city's gazetteer>. Copy, received, 10-4. Adam, Boy, Charles, David, Edward, Frank, Mary, Nora, Ocean, Paul, Robert, Sam.
+```
+
+The built-in prompt's military phonetics ("Kilo, Tango, Zulu, X-ray") do not match the APCO alphabet these dispatchers use.
+
 To isolate classification from network availability, point the geocoding endpoints of an evaluation-only server at an unused local port. Location extraction is still checked, and geocoding returns null. Receiver and channel coordinates in the database are not incident coordinates and must not be used as such.
 
 ## License
