@@ -128,6 +128,7 @@ Each release ships a portable CPU build of `whisper-server`. A CUDA build has to
 - If the CUDA build fails, the installer falls back to CPU transcription and says so. Rerun with `--rebuild-whisper` once the toolkit is fixed.
 - On a CPU without the instructions the prebuilt binary needs (AVX2 on x86-64), the installer compiles a CPU build for the machine.
 - This project does not install or update NVIDIA drivers.
+- AMD and Intel GPUs work with a `whisper-server` built with Vulkan (`-DGGML_VULKAN=ON`), which the installer does not do. OpenScanner's Steam Deck setup (`scripts/steamdeck/setup.sh` in the OpenScanner repo) builds one and runs this server with it.
 
 ### LLM model selection
 
@@ -292,6 +293,8 @@ The LLM endpoints work independently of Whisper readiness.
   ]
 }
 ```
+
+`acceleration` is `GPU (CUDA)` when `nvidia-smi` finds a GPU, `GPU (Vulkan)` when `vulkaninfo` finds a hardware Vulkan device and `Whisper:UseGpu` is on, and `CPU` otherwise. Vulkan is reported only as available: `whisper-server` uses it only if it was built with Vulkan. `gpuMemoryMb` is reported for NVIDIA GPUs only.
 
 `gazetteer` lists the cities whose street and business lists are loaded.
 

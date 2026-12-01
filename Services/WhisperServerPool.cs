@@ -483,9 +483,56 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     private HardwareInfo DetectHardware()
     {
         var info = new HardwareInfo { Cpu = GetCpuName() };
+
+        var nvidia = RunProbe("nvidia-smi", "--query-gpu=name,memory.total --format=csv,noheader,nounits");
+        if (!string.IsNullOrEmpty(nvidia))
+        {
+            var parts = nvidia.Split(',', 2);
+            info.Gpu = parts[0].Trim();
+            if (parts.Length > 1 && int.TryParse(parts[1].Trim(), out var mb)) info.GpuMemoryMb = mb;
+            info.CudaAvailable = true;
+            return info;
+        }
+
+        // No NVIDIA GPU: whisper.cpp built with GGML_VULKAN runs on AMD and Intel GPUs
+        // (e.g. a Steam Deck), so report a Vulkan GPU when one is present.
+        if (UseGpu && ParseVulkanGpu(RunProbe("vulkaninfo", "--summary")) is { } vulkanGpu)
+        {
+            info.Gpu = vulkanGpu;
+            info.VulkanAvailable = true;
+        }
+        return info;
+    }
+
+    /// <summary>
+    /// First real GPU in <c>vulkaninfo --summary</c> output, skipping software
+    /// rasterizers (llvmpipe/lavapipe report <c>PHYSICAL_DEVICE_TYPE_CPU</c>).
+    /// </summary>
+    internal static string? ParseVulkanGpu(string? summary)
+    {
+        if (string.IsNullOrEmpty(summary)) return null;
+        string? type = null;
+        foreach (var raw in summary.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("GPU", StringComparison.Ordinal) && line.EndsWith(':')) { type = null; continue; }
+            var eq = line.IndexOf('=');
+            if (eq < 0) continue;
+            var key = line[..eq].Trim();
+            var value = line[(eq + 1)..].Trim();
+            if (key == "deviceType") type = value;
+            else if (key == "deviceName" && type is not null && !type.EndsWith("_CPU", StringComparison.Ordinal))
+                return value;
+        }
+        return null;
+    }
+
+    /// <summary>Run a hardware probe; its trimmed stdout on success, else null.</summary>
+    private string? RunProbe(string fileName, string arguments)
+    {
         try
         {
-            var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total --format=csv,noheader,nounits")
+            var psi = new ProcessStartInfo(fileName, arguments)
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -493,29 +540,20 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
                 CreateNoWindow = true
             };
             using var proc = Process.Start(psi);
-            if (proc != null)
+            if (proc == null) return null;
+            // Bound the whole probe: a hung driver must not hang /health.
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            _ = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(3000) || !stdout.Wait(1000))
             {
-                // Bound the whole probe: a hung driver must not hang /health.
-                var stdout = proc.StandardOutput.ReadToEndAsync();
-                _ = proc.StandardError.ReadToEndAsync();
-                if (!proc.WaitForExit(3000) || !stdout.Wait(1000))
-                {
-                    try { proc.Kill(entireProcessTree: true); } catch { }
-                    _logger.LogWarning("nvidia-smi did not respond within 3s; reporting CPU only");
-                    return info;
-                }
-                var output = stdout.Result.Trim();
-                if (proc.ExitCode == 0 && !string.IsNullOrEmpty(output))
-                {
-                    var parts = output.Split(',', 2);
-                    info.Gpu = parts[0].Trim();
-                    if (parts.Length > 1 && int.TryParse(parts[1].Trim(), out var mb)) info.GpuMemoryMb = mb;
-                    info.CudaAvailable = true;
-                }
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                _logger.LogWarning("{Probe} did not respond within 3s; ignoring it", fileName);
+                return null;
             }
+            var output = stdout.Result.Trim();
+            return proc.ExitCode == 0 && output.Length > 0 ? output : null;
         }
-        catch { /* nvidia-smi not available */ }
-        return info;
+        catch { return null; /* tool not installed */ }
     }
 
     private static string GetCpuName()
@@ -645,5 +683,6 @@ public class HardwareInfo
     public string? Gpu { get; set; }
     public int? GpuMemoryMb { get; set; }
     public bool CudaAvailable { get; set; }
-    public string AccelerationMode => CudaAvailable ? "GPU (CUDA)" : "CPU";
+    public bool VulkanAvailable { get; set; }
+    public string AccelerationMode => CudaAvailable ? "GPU (CUDA)" : VulkanAvailable ? "GPU (Vulkan)" : "CPU";
 }
