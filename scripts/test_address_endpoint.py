@@ -145,6 +145,14 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 # A topic-only link to the earlier stop, describing that call instead of this one.
                 result.update(callType='traffic_stop', summary='Traffic stop at 123 Main St.', relatedCallIndex=0,
                               locationSource='history', **inherited)
+            if text in ('v2 unit unlinked', 'v2 unit unlinked, caller reporting', 'v2 unit unlinked at 9 Pine St'):
+                # The model misses the link; the server links by the shared field radio.
+                result.update(callType='other', summary='Unit update.')
+            if text == 'v2 unit unlinked at 9 Pine St':
+                result.update(address='9 Pine St', houseNumber='9', street='Pine St', locationSource='transmission')
+            if text == 'v2 route link':
+                # A link whose only shared evidence is a road number.
+                result.update(callType='traffic_stop', summary='Stop on Route 28.', relatedCallIndex=0)
             if text == 'v2 bad index': result.update(callType='other', summary='Update.', relatedCallIndex=5)
             if text == 'v2 bad source': result.update(callType='other', summary='Update.', locationSource='elsewhere')
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -387,19 +395,23 @@ with tempfile.TemporaryFile(mode='w+') as log:
         sent = v2_requests[-1]
         assert [h['text'] for h in sent['history']] == [older['text'], stop['text']], 'history sorted oldest first'
         assert sent['history'][1] == {'index': 1, 'secondsBeforeCurrent': 60, 'speaker': 'Car 12 (radio 1201)',
-            'talkgroup': 'talkgroup 3', 'earlierCallType': 'traffic_stop',
-            'earlierSummary': 'Traffic stop at 123 Main St.', 'text': stop['text']}
-        assert sent['current'] == {'speaker': 'Car 12 (radio 1201)', 'talkgroup': 'PD Main (talkgroup 3)', 'text': 'v2 on scene'}
+            'talkgroup': 'talkgroup 3', 'earlierCallType': 'traffic_stop', 'units': ['Car 12 (radio 1201)'],
+            'sharesUnitWithCurrent': True, 'earlierSummary': 'Traffic stop at 123 Main St.', 'text': stop['text']}
+        assert sent['history'][0]['units'] == ['radio 1'] and 'sharesUnitWithCurrent' not in sent['history'][0]
+        assert sent['current'] == {'speaker': 'Car 12 (radio 1201)', 'talkgroup': 'PD Main (talkgroup 3)',
+                                   'units': ['Car 12 (radio 1201)'], 'text': 'v2 on scene'}
         assert sent['serviceContext'] == 'police'
         count = len(geocode_calls) + len(place_calls)
-        status, value = v2('v2 unrelated', [stop])
+        # Another car's stop: no shared radio, so nothing links it.
+        other_stop = dict(stop, sourceId=1301, sourceAlias='Car 13')
+        status, value = v2('v2 unrelated', [other_stop])
         assert status == 200 and value['locationSource'] is None, value
         assert all(v is None for v in value['location'].values()), value
         assert len(geocode_calls) + len(place_calls) == count, 'dropped locations are not geocoded'
         # An invented inherited address is dropped; the linked call's real one is used instead.
         status, value = v2('v2 invented', [stop])
         assert value['locationSource'] == 'history' and value['location']['address'] == '123 Main St', value
-        assert v2('v2 unrelated', [stop])[1]['relatedCallId'] is None
+        assert v2('v2 unrelated', [other_stop])[1]['relatedCallId'] is None
         status, value = v2('v2 mislabeled', [stop])
         assert value['locationSource'] == 'history' and value['location']['address'] == '123 Main St'
         status, value = v2('v2 own 9 Pine St', [stop])
@@ -442,6 +454,45 @@ with tempfile.TemporaryFile(mode='w+') as log:
             status, value = transmission(text, 'fire')
             assert status == 200 and value['location']['placeName'] is None and value['location']['houseNumber'] == '9', value
         assert v2('v2 bad index', [stop])[0] == 502
+        # Field radios come from the speaker chain: sourceId is the console that keyed last.
+        def radio_call(text, chain, **extra):
+            return {'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1, 'sourceAlias': 'Dispatch',
+                    'speakerChain': chain, **extra}
+        car12 = [{'id': 864012, 'alias': 'Car 12'}, {'id': 1, 'console': True}]
+        dispatched = {'id': 'd1', 'text': 'Car 12, traffic stop, 123 Main St.', 'timestamp': '2026-11-28T14:01:00Z',
+                      'sourceId': 1, 'sourceAlias': 'Dispatch', 'speakerChain': '864012 → 1', 'callType': 'traffic_stop',
+                      'speakers': car12}
+        def unit_v2(current, history):
+            return request({'service': 'police', 'transmission': current, 'history': history}, '/v2/transmission')
+        status, value = unit_v2(radio_call('v2 unit unlinked', None, speakers=car12), [dispatched])
+        assert status == 200 and value['relatedCallId'] == 'd1' and value['callType'] == 'traffic_stop', value
+        assert value['locationSource'] == 'history' and value['location']['houseNumber'] == '123', value
+        assert v2_requests[-1]['history'][0]['sharesUnitWithCurrent'] is True
+        assert v2_requests[-1]['current']['units'] == ['Car 12 (radio 864012)'], v2_requests[-1]['current']
+        # From the chain alone, two calls cannot confirm an unnamed radio is a unit rather than a quiet console...
+        unnamed = dict(dispatched, speakers=None)
+        status, value = unit_v2(radio_call('v2 unit unlinked', '864012 → 1'), [unnamed])
+        assert value['relatedCallId'] is None and v2_requests[-1]['current']['units'] == ['radio 864012'], value
+        # ...but a busier history can: the console answers several radios, the unit is rarely heard.
+        chatter = [radio_call(f'Radio check {n}.', f'8640{n}0 → 1', id=f'r{n}', timestamp=f'2026-11-28T14:02:0{n}Z')
+                   for n in range(1, 6)]
+        status, value = unit_v2(radio_call('v2 unit unlinked', '864012 → 1'), [unnamed, *chatter])
+        assert value['relatedCallId'] == 'd1', value
+        # A different radio, a cleared unit, a new dispatch or another location is not auto-linked.
+        for current, history in [
+                (radio_call('v2 unit unlinked', None, speakers=[{'id': 864099, 'alias': 'Car 99'}]), [dispatched]),
+                (radio_call('v2 unit unlinked', None, speakers=car12),
+                 [dispatched, radio_call('Car 12 clear.', None, speakers=car12, id='d2', timestamp='2026-11-28T14:03:00Z')]),
+                (radio_call('v2 unit unlinked, caller reporting', None, speakers=car12), [dispatched]),
+                (radio_call('v2 unit unlinked at 9 Pine St', None, speakers=car12), [dispatched]),
+                (radio_call('v2 unit unlinked', None, speakers=car12, timestamp='2026-11-28T15:30:00Z'), [dispatched])]:
+            status, value = unit_v2(current, history)
+            assert status == 200 and value['relatedCallId'] is None, (current['text'], value)
+        # A model link between different field radios that share only a road number is rejected.
+        stop28 = dict(dispatched, text='Stop on Route 28, plate 548-4289.')
+        assert unit_v2(radio_call('v2 route link', '864099 → 1'), [stop28]) == (200, {}), 'rejected, then chatter alone'
+        status, value = unit_v2(radio_call('v2 route link', None, speakers=car12), [stop28])
+        assert value['relatedCallId'] == 'd1', 'a shared field radio supports the link'
         incident = [
             {'id': 'c0', 'text': 'Fire alarm to Engine 1, smoke detector at 16 Shepherd Ave.', 'timestamp': '2026-11-28T14:01:00Z',
              'sourceAlias': 'Dispatch', 'callType': 'alarm', 'incidentStatus': 'dispatched', 'address': '16 Shepherd Ave'},
@@ -485,7 +536,10 @@ with tempfile.TemporaryFile(mode='w+') as log:
                      {'transmission': {'text': 'ok'}, 'history': [{'id': 'a', 'text': ''}]},
                      {'transmission': {'text': 'ok', 'timestamp': '2026-11-28T14:00:00Z'}, 'history': [stop]},
                      {'transmission': {'text': 'ok'}, 'service': 'ems'},
-                     {'transmission': {'text': 'ok'}, 'defaultCity': 'Salem, NH'}]:
+                     {'transmission': {'text': 'ok'}, 'defaultCity': 'Salem, NH'},
+                     {'transmission': {'text': 'ok', 'speakers': [{'alias': 'Car 12'}]}},
+                     {'transmission': {'text': 'ok', 'speakers': [{'id': 1}] * 33}},
+                     {'transmission': {'text': 'ok'}, 'history': [dict(stop, speakers=[{'id': 1, 'alias': 'a' * 101}])]}]:
             assert request(body, '/v2/transmission')[0] == 400, body
         print('PASS: /v2/transmission history linking, inherited-location checks, radio identities, ordering and validation')
         # Per-request defaults apply to lookups only and never leak into another request.

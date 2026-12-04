@@ -464,6 +464,7 @@ curl http://localhost:8090/v2/transmission \
 | `transmission.sourceId`, `sourceAlias` | no | Radio (unit) ID of the speaker and its display name, such as `Engine 1`. |
 | `transmission.talkgroupId`, `talkgroupAlias` | no | Talkgroup ID and name. |
 | `transmission.speakerChain` | no | Ordered speaker IDs within the call, such as `1201 → 1 → 1201`. |
+| `transmission.speakers` | no | The same radios as objects, `{ "id": 1201, "alias": "Car 12", "console": false }`, in key-up order (at most 32). `console` marks a dispatch console; null lets the server decide. Overrides `speakerChain` when sent. |
 | `history` | no | Up to 10 earlier calls, each with the fields above plus `id`, and optionally the `callType` and `summary` an earlier analysis returned. Combined text at most 6,000 characters. |
 | `service`, `defaultCity`, `defaultState` | no | As for [`/transmission`](#post-transmission). |
 
@@ -483,7 +484,10 @@ The response is the `/transmission` response with two more fields:
 }
 ```
 
-- `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same speaker, or the same address; sharing a channel is not enough.
+- `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same field radio, or the same address; sharing a channel is not enough.
+- **Field radios.** On a repeated or trunked channel `sourceId` is usually the dispatch console that keyed last; the unit is in `speakerChain`/`speakers`. The server treats a radio as a console when it is flagged or aliased as one (`Dispatch`, `Fire Alarm`, ...), or heard with several different radios across the request. A radio is confirmed as a unit when the client flags it `console: false`, aliases it as anything other than a console, or it is heard in at most a third of a history of four or more calls.
+  - A confirmed radio heard in both calls supports the model's link. When both calls have field radios and none is shared, the link needs a unit or location named in both texts; a number heard in most of the history or a road number (`Route 28`) is not evidence.
+  - When the model links nothing, the server links the newest analyzed history call (one with a `callType`) in which a confirmed radio of this call was heard, unless that radio cleared since (`clear`, `available`, `in service`, `returning`), the call is a new dispatch (`caller`, `in the area of`, `traffic stop`, ...), names a location the earlier call did not, states a different call type, or is more than 60 minutes later.
 - `locationSource` is `transmission` when the location was spoken in this call, `history` when it was taken from the related call, and null when there is no location. A location spoken in the current call always wins.
 - When a call is linked but the model returns no location, the server extracts the location from the related call's own text, at the cost of one more short model call. When the model can only call a linked follow-up `other`, it takes the related call's stored `callType` if that type is allowed on the channel.
 - An inherited location is accepted only when its house number, street, cross street and business name all appear in the related call's text, and it is geocoded against that text. A location the model copied from an unrelated call, or invented, is dropped.
@@ -495,8 +499,8 @@ JSON Schemas: [schemas/transmission-v2-request.schema.json](schemas/transmission
 #### Calling v2 from OpenScanner
 
 - **Detecting it.** Look for `/v2/transmission` under `paths` in `/swagger/v1/swagger.json`, as for `/transmission`, and fall back to v1 on older servers.
-- **The current call.** Send `CallLog.Transcription`, `Timestamp`, `SourceID`, `TargetID` (as `talkgroupId`) and `SpeakerChain`. Take `sourceAlias` and `talkgroupAlias` from the channel's SRC and TG aliases.
-- **History.** Send up to 10 earlier transcribed calls from the same channel (alpha tag and frequency) within the incident-grouping window (15 minutes), with their aliases, and the `callType` and `summary` already stored for them. Leave out calls with no transcript.
+- **The current call.** Send `CallLog.Transcription`, `Timestamp`, `SourceID`, `TargetID` (as `talkgroupId`) and `SpeakerChain`. Take `sourceAlias` and `talkgroupAlias` from the channel's SRC and TG aliases. Also send `speakers`: each ID of `SpeakerChain` (or `SourceID` alone) with its SRC alias and `console: true` for the channel's dispatch consoles, so units are confirmed even on a quiet channel.
+- **History.** Send up to 10 earlier transcribed calls from the same channel (alpha tag and frequency), with their aliases, speakers, and the `callType` and `summary` already stored for them. Leave out calls with no transcript. Fill the slots first with the newest calls from the last 60 minutes in which a field radio of the current call was heard, then with the newest calls in the incident-grouping window (15 minutes), so a unit's dispatch is not pushed out by other traffic.
 - **Grouping.** `relatedCallId` identifies the earlier call directly, so a follow-up can join that call's incident even when it has no coordinates of its own.
 
 ### POST /v2/incident/summary
