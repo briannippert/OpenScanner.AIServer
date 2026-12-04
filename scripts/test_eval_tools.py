@@ -75,10 +75,12 @@ assert [c['id'] for c in calls.earlier(calls.get('f1'))] == ['d1', 'a1']
 body = v2_request(calls, 'f1', ['d1', 'a1'], 'fire')
 assert body['transmission'] == {'text': 'Engine 1 on scene, nothing showing.', 'timestamp': '2026-11-28T14:05:00Z',
                                 'sourceId': 1201, 'sourceAlias': 'Engine 1', 'talkgroupId': 3,
-                                'talkgroupAlias': 'Fire Dispatch', 'speakerChain': '1201'}
+                                'talkgroupAlias': 'Fire Dispatch', 'speakerChain': '1201',
+                                'speakers': [{'id': 1201, 'alias': 'Engine 1'}]}
 assert [h['id'] for h in body['history']] == ['d1', 'a1']
 assert body['history'][0]['callType'] == 'alarm' and body['history'][0]['sourceAlias'] == 'Dispatch'
 assert 'callType' not in body['history'][1]
+assert body['history'][0]['speakers'] == [{'id': 1, 'alias': 'Dispatch', 'console': True}]
 old = Calls(open_db(legacy))
 legacy_body = v2_request(old, 'f1', ['d1', 'a1'], 'fire')
 assert 'speakerChain' not in legacy_body['transmission'] and 'sourceAlias' not in legacy_body['transmission']

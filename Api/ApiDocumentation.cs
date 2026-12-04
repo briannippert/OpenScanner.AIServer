@@ -22,13 +22,19 @@ public sealed record TransmissionResponse(string CallType, string? Service, stri
     string? IncidentStatus, AddressResponse Location);
 public sealed record EmptyTransmissionResponse;
 
+/// <summary>
+/// One radio heard in a call, in key-up order: its ID, its SRC alias, and whether it is a
+/// dispatch console (null lets the server decide).
+/// </summary>
+public sealed record Speaker(long? Id, string? Alias = null, bool? Console = null);
 /// <summary>The newest call, analyzed by <c>/v2/transmission</c>.</summary>
 public sealed record TransmissionCall(string? Text, string? Timestamp = null, long? SourceId = null,
-    string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null);
+    string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null,
+    IReadOnlyList<Speaker>? Speakers = null);
 /// <summary>An earlier call on the same channel, given as context. CallType/Summary are the client's earlier result.</summary>
 public sealed record HistoryCall(string? Id, string? Text, string? Timestamp = null, long? SourceId = null,
     string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null,
-    string? CallType = null, string? Summary = null);
+    string? CallType = null, string? Summary = null, IReadOnlyList<Speaker>? Speakers = null);
 public sealed record TransmissionV2Request(TransmissionCall? Transmission, IReadOnlyList<HistoryCall>? History = null,
     string? Service = null, string? DefaultCity = null, string? DefaultState = null);
 /// <summary>One transmission of an incident, with the per-call analysis the client already stored.</summary>

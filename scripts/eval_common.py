@@ -118,6 +118,26 @@ class Calls:
         return {(r['kind'], r['value']): r['name'] for r in rows}
 
 
+CONSOLE_ALIAS = re.compile(r'\b(dispatch(er)?|console|fire\s*alarm|communications|comm\s*center|ecc|repeater)\b', re.I)
+
+
+def speakers(call, names):
+    """The call's radios in key-up order with their SRC aliases, as OpenScanner sends them."""
+    ids = [int(p) for p in re.split(r'\s*(?:→|->|>|,)\s*', call['speakerChain'] or '') if p.strip().isdigit()]
+    if not ids and call['sourceID'] is not None:
+        ids = [call['sourceID']]
+    result = []
+    for radio in ids[:32]:
+        alias = names.get(('SRC', radio))
+        item = {'id': radio}
+        if alias:
+            item['alias'] = alias
+            if CONSOLE_ALIAS.search(alias):
+                item['console'] = True
+        result.append(item)
+    return result or None
+
+
 def _identity(call, names):
     return {k: v for k, v in {
         'text': (call['transcription'] or '').strip()[:MAX_TEXT],
@@ -127,6 +147,7 @@ def _identity(call, names):
         'talkgroupId': call['targetID'],
         'talkgroupAlias': names.get(('TG', call['targetID'])),
         'speakerChain': call['speakerChain'],
+        'speakers': speakers(call, names),
     }.items() if v is not None}
 
 
