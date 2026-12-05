@@ -710,7 +710,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
             others = [c for c in model_calls if not c['contextual']]
             assert contextual == [{'model': 'think-model', 'think': True, 'num_predict': 1024 + 1000, 'contextual': True}], model_calls
             # The v2 location fallback and v1 both stay on the default model without thinking.
-            assert len(others) == 2 and all(c['model'] == 'qwen3:4b' and c['think'] is False for c in others), model_calls
+            assert len(others) == 2 and all(c['model'] == 'gemma4:e4b' and c['think'] is False for c in others), model_calls
         finally:
             thinker.terminate(); thinker.wait(timeout=10)
         print('PASS: v2 experiment model/thinking settings apply only to /v2/transmission extraction')
