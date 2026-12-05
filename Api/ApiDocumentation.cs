@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.OpenApi;
 using OpenScanner.AIServer.Services;
 using Swashbuckle.AspNetCore.SwaggerGen;
@@ -5,8 +6,20 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 namespace OpenScanner.AIServer.Api;
 
 public sealed record ApiError(string Error);
-public sealed record TranscriptionResponse(string Text);
-public sealed record TranscriptionWithMetadataResponse(string Text, object? Metadata, string? MetadataError);
+/// <summary>
+/// With transcript correction on, text is the corrected transcript; rawText is what the speech
+/// model heard, corrections lists each change, and correctionError says why the model's
+/// corrections are missing (the known-fixes list still applies). Those fields are omitted when
+/// correction is off.
+/// </summary>
+public sealed record TranscriptionResponse(string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RawText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<TranscriptCorrection>? Corrections = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CorrectionError = null);
+public sealed record TranscriptionWithMetadataResponse(string Text, object? Metadata, string? MetadataError,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RawText = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<TranscriptCorrection>? Corrections = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CorrectionError = null);
 /// <summary>An installed model; engine is "whisper" or "parakeet" (Parakeet ignores the prompt).</summary>
 public sealed record ModelInfo(string Id, string Label, string Engine);
 public sealed record ModelsResponse(IReadOnlyList<ModelInfo> Models);

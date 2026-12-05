@@ -176,6 +176,8 @@ function input(def) {
     }
     case 'places':
       return placesEditor(def, value || []);
+    case 'fixes':
+      return fixesEditor(def, value || []);
     default:
       return el('input', { value: value ?? '', disabled, readOnly: def.type === 'path',
         oninput: e => setEdit(def, e.target.value) });
@@ -205,6 +207,24 @@ function placesEditor(def, places) {
     el('table', { class: 'places' }, el('thead', {}, el('tr', {}, placeColumns.map(([, h]) => el('th', {}, h)), el('th'))), body),
     el('button', { type: 'button', disabled: !def.editable, style: 'margin-top:6px',
       onclick: () => { rows.push({ Name: '', Aliases: [], Address: '', City: '', State: '' }); render(); commit(); } }, 'Add place'));
+}
+
+function fixesEditor(def, fixes) {
+  const rows = fixes.map(f => ({ ...f }));
+  const commit = () => setEdit(def, rows.map(r => ({ ...r })));
+  const body = el('tbody');
+  const render = () => body.replaceChildren(...rows.map((row, i) => el('tr', {},
+    [['From', 'File One'], ['To', 'Fire Alarm']].map(([field, placeholder]) => el('td', {}, el('input', {
+      value: row[field] ?? '', placeholder, disabled: !def.editable,
+      oninput: e => { row[field] = e.target.value; commit(); },
+    }))),
+    el('td', {}, el('button', { type: 'button', class: 'danger', disabled: !def.editable,
+      onclick: () => { rows.splice(i, 1); render(); commit(); } }, '✕')))));
+  render();
+  return el('div', {},
+    el('table', { class: 'places' }, el('thead', {}, el('tr', {}, el('th', {}, 'Heard'), el('th', {}, 'Replace with'), el('th'))), body),
+    el('button', { type: 'button', disabled: !def.editable, style: 'margin-top:6px',
+      onclick: () => { rows.push({ From: '', To: '' }); render(); commit(); } }, 'Add fix'));
 }
 
 function renderSettings(errors = {}) {
@@ -344,8 +364,14 @@ $('#test-form').addEventListener('submit', async e => {
   try {
     const { results } = await api('/test-transcribe', { method: 'POST', body: form });
     $('#test-results').replaceChildren(...results.map(r => el('div', { class: 'card' },
-      el('h3', {}, `${r.model} `, el('span', { class: 'muted' }, `${r.engine} · ${(r.ms / 1000).toFixed(2)} s`)),
-      r.error ? el('p', { class: 'bad' }, r.error) : el('p', { class: 'transcript' }, r.text || '(no speech)'))));
+      el('h3', {}, `${r.model} `, el('span', { class: 'muted' }, `${r.engine} · ${(r.ms / 1000).toFixed(2)} s` +
+        (r.correctionMs != null ? ` + ${(r.correctionMs / 1000).toFixed(2)} s correction` : ''))),
+      r.error ? el('p', { class: 'bad' }, r.error) : el('p', { class: 'transcript' }, r.text || '(no speech)'),
+      r.corrections?.length ? el('ul', { class: 'corrections' }, r.corrections.map(c =>
+        el('li', {}, el('del', {}, c.from), ' → ', el('ins', {}, c.to), el('span', { class: 'muted' }, c.source === 'list' ? ' (known fix)' : ' (LLM)')))) : null,
+      r.correctionError ? el('p', { class: 'warn' }, r.correctionError) : null,
+      r.rawText != null && r.rawText !== r.text ? el('details', {}, el('summary', { class: 'muted' }, 'As heard'),
+        el('p', { class: 'transcript muted' }, r.rawText)) : null)));
     flash(msg, '');
   } catch (err) {
     flash(msg, err.message, 'bad');

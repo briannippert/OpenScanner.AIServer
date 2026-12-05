@@ -131,7 +131,8 @@ public static partial class AdminEndpoints
         api.MapPost("/jobs/{id}/cancel", (string id, ModelManager models) =>
             models.CancelJob(id) ? Results.NoContent() : Results.NotFound(new ApiError("No running job with that id.")));
 
-        api.MapPost("/test-transcribe", async (HttpRequest request, WhisperServerPool pool, ILogger<WhisperServerPool> logger) =>
+        api.MapPost("/test-transcribe", async (HttpRequest request, WhisperServerPool pool, TranscriptCorrector corrector,
+            ILogger<WhisperServerPool> logger) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new ApiError("Request must be multipart/form-data."));
             var form = await request.ReadFormAsync();
@@ -157,9 +158,19 @@ public static partial class AdminEndpoints
                     var sw = Stopwatch.StartNew();
                     try
                     {
-                        var text = await pool.TranscribeAsync(tempPath, model, string.IsNullOrWhiteSpace(prompt) ? null : prompt,
-                            request.HttpContext.RequestAborted);
-                        results.Add(new { model, engine = WhisperServerPool.EngineFor(model), text = text ?? "", ms = sw.ElapsedMilliseconds, error = (string?)null });
+                        var raw = await pool.TranscribeAsync(tempPath, model, string.IsNullOrWhiteSpace(prompt) ? null : prompt,
+                            request.HttpContext.RequestAborted) ?? "";
+                        var ms = sw.ElapsedMilliseconds;
+                        // Shown the way /transcribe returns it, with the speech model's own text alongside.
+                        CorrectionResult? corrected = corrector.Enabled && raw.Trim().Length > 0
+                            ? await corrector.CorrectAsync(raw, null, null, request.HttpContext.RequestAborted) : null;
+                        results.Add(new
+                        {
+                            model, engine = WhisperServerPool.EngineFor(model), text = corrected?.Text ?? raw, ms,
+                            rawText = corrected is null ? null : raw, corrections = corrected?.Corrections,
+                            correctionMs = corrected is null ? (long?)null : sw.ElapsedMilliseconds - ms,
+                            correctionError = corrected?.Error, error = (string?)null,
+                        });
                     }
                     catch (Exception ex) when (ex is WhisperModelException or WhisperInferenceException or InvalidOperationException
                         or TimeoutException || ex is OperationCanceledException && !request.HttpContext.RequestAborted.IsCancellationRequested)

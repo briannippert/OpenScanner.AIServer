@@ -287,7 +287,7 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 whisper.chmod(0o755)
 with socket.socket() as probe:
     probe.bind(('127.0.0.1',0)); whisper_port = probe.getsockname()[1]
-env=dict(os.environ, Address__OllamaUrl=f'http://127.0.0.1:{backend.server_port}',
+env=dict(os.environ, Address__OllamaUrl=f'http://127.0.0.1:{backend.server_port}', Correction__Enabled='false',
          ASPNETCORE_ENVIRONMENT='Production', DOTNET_ENVIRONMENT='Production',
          Geocoding__Endpoint=f'http://127.0.0.1:{backend.server_port}/geocoder', Geocoding__TimeoutSeconds='2',
          Geocoding__PlaceEndpoint=f'http://127.0.0.1:{backend.server_port}/places',

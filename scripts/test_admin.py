@@ -69,7 +69,8 @@ env = dict(os.environ, ASPNETCORE_ENVIRONMENT='Production', DOTNET_ENVIRONMENT='
            # ParakeetServerBinary is left unset: it defaults to parakeet-server beside whisper-server.
            Whisper__WhisperServerBinary=str(bin_dir / 'whisper-server'), Whisper__ModelsDir=str(models),
            Whisper__UseGpu='false', Whisper__BasePort=str(free_port()),
-           Geocoding__Gazetteer__Enabled='false', MOCK_FIELDS_DIR=str(fields_dir))
+           # Transcript correction calls Ollama; it has its own test (test_correction.py).
+           Correction__Enabled='false', Geocoding__Gazetteer__Enabled='false', MOCK_FIELDS_DIR=str(fields_dir))
 
 
 def call(method, path, body=None, headers=None, raw=None):

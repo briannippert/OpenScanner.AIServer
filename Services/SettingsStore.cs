@@ -55,6 +55,14 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
         new("Whisper:ParakeetServerBinary", "Transcription", "parakeet-server binary", "path",
             "Defaults to parakeet-server beside whisper-server.", Editable: false),
         new("Whisper:ModelsDir", "Transcription", "Models directory", "path", Editable: false),
+        new("Correction:Enabled", "Transcription", "Correct misheard words", "bool",
+            "After transcription, apply the known fixes below, then ask the LLM (the metadata model) to fix misheard " +
+            "radio words and street names. Adds about a second per call; the original text is returned as rawText.",
+            Default: true),
+        new("Correction:KnownFixes", "Transcription", "Known fixes", "fixes",
+            "Applied to every transcript before the LLM, matching whole words, ignoring case. Also shown to the LLM as examples."),
+        new("Correction:TimeoutSeconds", "Transcription", "Correction timeout (s)", "int",
+            "On timeout the transcript is returned with only the known fixes applied.", Default: 15, Min: 1, Max: 300),
 
         // LLM
         new("Address:OllamaUrl", "LLM", "Ollama URL", "url", Default: "http://127.0.0.1:11434/"),
@@ -119,6 +127,8 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
             case "places":
                 var places = section.Get<LocalPlace[]>() ?? [];
                 return JsonSerializer.SerializeToNode(places, JsonOptions);
+            case "fixes":
+                return JsonSerializer.SerializeToNode(section.Get<KnownFix[]>() ?? [], JsonOptions);
             case "bool":
                 return JsonValue.Create(section.Value is null ? d.Default as bool? : bool.TryParse(section.Value, out var b) ? b : null);
             case "int":
@@ -196,6 +206,8 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
                 return null;
             case "places":
                 return ValidatePlaces(value, out clean);
+            case "fixes":
+                return ValidateFixes(value, out clean);
         }
 
         if (value is not JsonValue sv || !sv.TryGetValue<string>(out var s)) return "Must be text.";
@@ -231,6 +243,27 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
                 break;
         }
         clean = s;
+        return null;
+    }
+
+    private static string? ValidateFixes(JsonNode value, out JsonNode? clean)
+    {
+        clean = null;
+        if (value is not JsonArray array) return "Must be a list of fixes.";
+        if (array.Count > 200) return "At most 200 fixes.";
+        KnownFix[] fixes;
+        try { fixes = array.Deserialize<KnownFix[]>(JsonOptions) ?? []; }
+        catch (JsonException ex) { return "Invalid fix: " + ex.Message; }
+        for (var i = 0; i < fixes.Length; i++)
+        {
+            var f = fixes[i];
+            f.From = f.From?.Trim() ?? "";
+            f.To = f.To?.Trim() ?? "";
+            if (f.From.Length == 0) return $"Fix {i + 1}: \"heard\" is required.";
+            if (f.From.Length > 100 || f.To.Length > 100 || f.From.Any(char.IsControl) || f.To.Any(char.IsControl))
+                return $"Fix {i + 1}: at most 100 characters without control characters.";
+        }
+        clean = JsonSerializer.SerializeToNode(fixes, JsonOptions);
         return null;
     }
 
