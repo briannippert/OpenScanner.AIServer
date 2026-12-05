@@ -334,7 +334,7 @@ else
     source "$NEW/scripts/setup_ollama.sh"
     if [ -z "$PROMPT_IN" ] && [ -z "$LLM_MODEL_CHOICE" ]; then
         # Nobody to ask: keep the configured model.
-        LLM_MODEL_CHOICE="${Address__Model:-$(setting '.Address.Model' 'qwen3:4b')}"
+        LLM_MODEL_CHOICE="${Address__Model:-$(setting '.Address.Model' 'gemma4:e4b')}"
     fi
     if [ -z "$OLLAMA_URL_CHOICE" ] && [ -z "${Address__OllamaUrl:-}" ]; then
         OLLAMA_URL_CHOICE=$(setting '.Address.OllamaUrl' 'http://127.0.0.1:11434/')
@@ -572,7 +572,7 @@ fi
 
 # Reserve memory for the co-located address model. Set to 0 when Ollama runs
 # elsewhere or address extraction is unused. This is a budget, not enforcement.
-ADDRESS_RESERVE_MB=$(setting '.Address.ReservedVramMb' '3500')
+ADDRESS_RESERVE_MB=$(setting '.Address.ReservedVramMb' '4000')
 if ! [[ "$ADDRESS_RESERVE_MB" =~ ^[0-9]+$ ]] || [ "${#ADDRESS_RESERVE_MB}" -gt 6 ]; then
     die "Address.ReservedVramMb must be an integer from 0 to 999999."
 fi
@@ -587,10 +587,12 @@ if [ "$USE_GPU" = true ] && [ "$VRAM_MB" -gt 0 ]; then
     SLOTS=$(( USABLE / PER_INSTANCE_MB ))
     [ "$SLOTS" -lt 1 ] && SLOTS=1
 
-    if [ "$SLOTS" -ge 2 ]; then INSTANCES=2; else INSTANCES=1; fi
-    MAXMODELS=$(( SLOTS / INSTANCES ))
-    [ "$MAXMODELS" -lt 1 ] && MAXMODELS=1
-    [ "$MAXMODELS" -gt 2 ] && MAXMODELS=2
+    # One process per model: a second copy costs about a model's worth of VRAM
+    # for concurrency that the co-located LLM usually needs more. Raise
+    # Whisper:InstancesPerModel by hand after install if the card has room.
+    INSTANCES=1
+    # Keep a second resident model only on cards with room for four slots.
+    if [ "$SLOTS" -ge 4 ]; then MAXMODELS=2; else MAXMODELS=1; fi
 
     log_info "GPU VRAM: ${VRAM_MB} MB (usable ~${USABLE} MB), est. ${PER_INSTANCE_MB} MB/instance for $WHISPER_MODEL"
     if [ "$USABLE" -lt "$PER_INSTANCE_MB" ]; then

@@ -81,25 +81,25 @@ setup_ollama() {
     local appsettings=$1 requested_model=$2 requested_url=$3 force_upgrade=$4
     local current_model choice model_payload pull_payload verify_payload upgraded=false
     OLLAMA_URL=${requested_url:-${Address__OllamaUrl:-$(jq -r '.Address.OllamaUrl // "http://127.0.0.1:11434/"' "$appsettings")}}
-    current_model=${Address__Model:-$(jq -r '.Address.Model // "qwen3:4b"' "$appsettings")}
+    current_model=${Address__Model:-$(jq -r '.Address.Model // "gemma4:e4b"' "$appsettings")}
     LLM_MODEL=$requested_model
     if [ -z "$LLM_MODEL" ]; then
         echo ""
         log_info "LLM for transmission metadata and address extraction (separate from Whisper):"
-        echo "  1) qwen3:4b   — default, approximately 2.5 GB download"
-        echo "  2) qwen3:1.7b — smaller option for limited memory"
+        echo "  1) gemma4:e4b — default, approximately 6.3 GB download, ~4.7 GB VRAM"
+        echo "  2) qwen3:4b   — smaller option for limited memory, approximately 2.5 GB"
         echo "  3) Custom model (must support structured JSON and think=false)"
         read -r -p "Select [1-3], or Enter to keep $current_model: " choice
         case "$choice" in
-            1) LLM_MODEL="qwen3:4b" ;;
-            2) LLM_MODEL="qwen3:1.7b" ;;
+            1) LLM_MODEL="gemma4:e4b" ;;
+            2) LLM_MODEL="qwen3:4b" ;;
             3) read -r -p "Ollama model name: " LLM_MODEL ;;
             "") LLM_MODEL="$current_model" ;;
             *) log_error "Invalid LLM selection."; return 1 ;;
         esac
     fi
     if ! [[ "$LLM_MODEL" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,199}$ ]]; then
-        log_error "Invalid Ollama model name. Use a name such as qwen3:4b."
+        log_error "Invalid Ollama model name. Use a name such as gemma4:e4b."
         return 1
     fi
     # The application uses /api/chat at the origin root; paths/auth/query strings

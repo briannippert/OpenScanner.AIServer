@@ -39,7 +39,7 @@ The installer will:
 1. Install the few system packages the server needs (ffmpeg, jq, and similar)
 2. Download the release for your CPU architecture and verify its checksum
 3. Prompt for a default Whisper model (pre-warmed at startup) and a port (default `8090`)
-4. Install and start Ollama, and prompt for the metadata/address LLM (default `qwen3:4b`)
+4. Install and start Ollama, and prompt for the metadata/address LLM (default `gemma4:e4b`)
 5. Set up `whisper-server`: the prebuilt CPU build from the release, or a CUDA build compiled on the machine when an NVIDIA GPU is present (see [Whisper and the GPU](#whisper-and-the-gpu))
 6. Download missing models, then verify that Whisper loads and the LLM produces structured JSON
 7. Start the server as the `openscanner-ai` systemd service
@@ -83,7 +83,7 @@ Pass options after `bash -s --`:
 
 ```bash
 curl -fsSL https://github.com/briannippert/OpenScanner.AIServer/releases/latest/download/install.sh \
-  | bash -s -- --port 8099 --llm-model qwen3:4b --yes
+  | bash -s -- --port 8099 --llm-model gemma4:e4b --yes
 ```
 
 Options that take a value accept either `--port 8099` or `--port=8099`.
@@ -131,7 +131,7 @@ Each release ships a portable CPU build of `whisper-server`. A CUDA build has to
 
 ### LLM model selection
 
-The prompt offers `qwen3:4b`, `qwen3:1.7b`, or a custom model; pressing Enter keeps the configured `Address:Model`. A model is downloaded only if it is missing. The installer then test-loads it with the same settings the API uses (4,096-token context, thinking disabled, JSON Schema output) and unloads it afterwards. Model and URL settings are saved only after this verification succeeds.
+The prompt offers `gemma4:e4b`, `qwen3:4b` (smaller), or a custom model; pressing Enter keeps the configured `Address:Model`. A model is downloaded only if it is missing. The installer then test-loads it with the same settings the API uses (4,096-token context, thinking disabled, JSON Schema output) and unloads it afterwards. Model and URL settings are saved only after this verification succeeds.
 
 ### Local Ollama
 
@@ -169,7 +169,7 @@ bash models/download-ggml-model.sh large-v3-turbo-q5_0
 For the LLM, install and start [Ollama](https://ollama.com/) and pull the model:
 
 ```bash
-ollama pull qwen3:4b
+ollama pull gemma4:e4b
 ```
 
 Keep Ollama bound to loopback, and set `OLLAMA_NUM_PARALLEL=1` and `OLLAMA_MAX_LOADED_MODELS=1` in its service environment.
@@ -219,16 +219,16 @@ If a `whisper-server` process exits unexpectedly, the next request for that mode
 | Key | Default | Purpose |
 |---|---|---|
 | `OllamaUrl` | `http://127.0.0.1:11434/` | Ollama origin. |
-| `Model` | `qwen3:4b` | Model used for metadata, address extraction, and candidate selection. |
+| `Model` | `gemma4:e4b` | Model used for metadata, address extraction, and candidate selection. |
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
 | `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
 | `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
-| `ContextThink` | `false` | Turns on Qwen3 thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
+| `ContextThink` | `false` | Turns on model thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
 | `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
-| `ReservedVramMb` | `3500` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
+| `ReservedVramMb` | `4000` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
-Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and Qwen3 thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
+Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and model thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
 
 ### `Geocoding`
 
@@ -743,11 +743,11 @@ Do not add speculative aliases for uncertain transcripts until the intended plac
 
 These notes use an 8 GB GTX 1070 as the reference card. The numbers are estimates, not guaranteed fits.
 
-- Whisper uses about 4.1 GB, which makes a 4B model at Q4 a practical ceiling for fully GPU-resident inference. [Qwen3 4B Q4_K_M](https://ollama.com/library/qwen3:4b) is a 2.5 GB file, plus runtime buffers and the KV cache.
+- Measured on that card with two `large-v3-turbo-q5_0` Whisper instances (about 950 MB each): [`gemma4:e4b`](https://ollama.com/library/gemma4) uses 4,680 MB at an 8,192-token context and stays 100% on the GPU. With Whisper and the LLM working at the same time, the card peaked at 6,621 MB of 8,192 MB.
 - A 7–8B Q4 model generally exceeds the remaining budget. CPU offloading allows larger models at lower speed, depending on system RAM.
-- Keep `Whisper:InstancesPerModel` and `Whisper:MaxResidentModels` at `1` (the defaults) so extra Whisper copies do not consume the remaining VRAM. This trades transcription concurrency and model caching for memory.
-- The installer subtracts `Address:ReservedVramMb` (default 3500 MB) and driver headroom before sizing the Whisper pool. This does not reserve memory at runtime. Set it to `0` when Ollama runs on another machine.
-- If memory is still too tight, pull `qwen3:1.7b` and set `Address:Model` to it.
+- Keep `Whisper:InstancesPerModel` and `Whisper:MaxResidentModels` at `1` (the defaults) so extra Whisper copies do not consume the remaining VRAM. This trades transcription concurrency and model caching for memory. The installer always writes `InstancesPerModel: 1` and rewrites it on every update, so set a higher value again after updating if you want one.
+- The installer subtracts `Address:ReservedVramMb` (default 4000 MB) and driver headroom before sizing the Whisper pool. This does not reserve memory at runtime. Set it to `0` when Ollama runs on another machine.
+- If memory is still too tight, pull `qwen3:4b` (about 3.2 GB of VRAM at a 4,096-token context) and set `Address:Model` to it. `qwen3:1.7b` is smaller still.
 
 To check a setup, run transcription and address extraction at the same time while watching `nvidia-smi`, and use `ollama ps` to confirm GPU placement.
 
@@ -832,6 +832,14 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
   | v2, 53 call sequences | 28/53 (22/41, 6/12) | 30/53 (23/41, 7/12) |
 
   All three v1 misses were stated motor-vehicle accidents classified as `other`, because the crash-notification rule was applied to every accident. In v2, the remaining errors are mostly linking a new dispatch to an unrelated earlier call, and chatter read as an incident. Linked v2 calls averaged 11.5 s on an 8 GB GTX 1070 shared with two Whisper instances. Turning on `ContextThink` got every case right on a 3-case synthetic check but took about 80 s per call, which is too slow for live traffic on that card.
+- `gemma4:e4b` compared with `qwen3:4b` on the same package (`compare_configs.py`, Whisper off, 4 December 2026):
+
+  | Set | `qwen3:4b` | `gemma4:e4b` |
+  |---|---|---|
+  | v1, 30 single calls | 30/30, p50 3.1 s | 29/30, p50 2.2 s |
+  | v2, 53 call sequences | 33/53 (25/41, 8/12), p50 10.1 s | 32/53 (23/41, 9/12), p50 6.3 s |
+
+  On v2, `gemma4:e4b` got more of the individual fields right: `callType` 23/31 against 18/30, `relatedCallId` 24/27 against 21/25, and `locationSource` 19/22 against 12/20. Its only v1 miss was a medical call it labeled `rescue`. It is less grounded, though: 5 of 34 summaries quote raw radio IDs (for example, "Radio 8640001 reports…"), which the grounding check flags.
 - Each case also reports whether the summary is grounded (see below), without failing on it.
 
 **Call sequences (`/v2/transmission`)**

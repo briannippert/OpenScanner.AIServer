@@ -210,8 +210,10 @@ setup_ollama "$2" "$3" "$4" "$5"
     def test_keep_or_select_model_interactively(self):
         self.assert_success(self.run_setup(model='', input='\n'))
         self.assertEqual(json.loads(self.config.read_text())['Address']['Model'], 'qwen3:4b')
+        self.assert_success(self.run_setup(model='', input='1\n'))
+        self.assertEqual(json.loads(self.config.read_text())['Address']['Model'], 'gemma4:e4b')
         self.assert_success(self.run_setup(model='', input='2\n'))
-        self.assertEqual(json.loads(self.config.read_text())['Address']['Model'], 'qwen3:1.7b')
+        self.assertEqual(json.loads(self.config.read_text())['Address']['Model'], 'qwen3:4b')
 
     # ---- install.sh, against a stub release tarball ----
 
