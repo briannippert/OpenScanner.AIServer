@@ -71,7 +71,7 @@ app_url = f'http://127.0.0.1:{free_port()}'
 env = dict(os.environ, ASPNETCORE_ENVIRONMENT='Production', DOTNET_ENVIRONMENT='Production',
            Whisper__WhisperServerBinary=str(mock), Whisper__ModelsDir=str(fixture), Whisper__DefaultModel='alpha',
            Whisper__InstancesPerModel='2', Whisper__MaxResidentModels='1', Whisper__UseGpu='false',
-           Whisper__BasePort=str(free_port()), Geocoding__Gazetteer__Enabled='false', MOCK_GPU_DIR=str(locks))
+           Whisper__BasePort=str(free_port()), Geocoding__Gazetteer__Enabled='false', Correction__Enabled='false', MOCK_GPU_DIR=str(locks))
 
 
 def transcribe(model):

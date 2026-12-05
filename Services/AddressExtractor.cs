@@ -609,7 +609,8 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             think ? Math.Clamp(config.GetValue("Address:ThinkTokens", 2048), 256, 8192) : 0);
     }
 
-    private async Task<JsonDocument> GenerateAsync(string system, string text, object schema,
+    /// <summary>One structured-output call to the local model, serialized with every other LLM call.</summary>
+    internal async Task<JsonDocument> GenerateAsync(string system, string text, object schema,
         int maxTokens, CancellationToken cancellationToken, int numCtx = 4096, bool contextual = false)
     {
         var (model, think, thinkTokens) = ModelFor(contextual);

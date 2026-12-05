@@ -80,3 +80,6 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 #log-view .t { color: var(--muted); }
 .transcript { white-space: pre-wrap; font-size: 15px; margin: 8px 0 0; }
 audio { margin-top: 12px; width: 100%; max-width: 600px; }
+.corrections { margin: 8px 0 0; padding-left: 18px; }
+.corrections del { color: var(--bad); }
+.corrections ins { color: var(--ok); text-decoration: none; }

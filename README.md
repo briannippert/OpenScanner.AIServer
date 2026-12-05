@@ -20,6 +20,7 @@ Unlike a per-clip `whisper-cli` invocation, this server keeps models **resident 
 - [Configuration](#configuration)
 - [Settings web UI](#settings-web-ui)
 - [Parakeet models](#parakeet-models)
+- [Transcript correction](#transcript-correction)
 - [API](#api)
 - [How location lookup works](#how-location-lookup-works)
 - [GPU memory: sharing a card between Whisper and the LLM](#gpu-memory-sharing-a-card-between-whisper-and-the-llm)
@@ -252,6 +253,31 @@ On 30 Salem Fire and Police calls on a GTX 1070:
 
 Compare models on your own audio in the web UI's **Test** tab; switching the default there takes effect without a restart.
 
+## Transcript correction
+
+Speech models mishear radio vocabulary as similar-sounding words: "Film 221" for "Salem 221", "Tension Engine 1" for "Attention Engine 1", "Matic 1" for "Medic 1". After transcription, `/transcribe` fixes these in two steps:
+
+1. **Known fixes**, a list you keep on the web UI's **Transcription** tab ("File One" → "Fire Alarm"), applied by whole-word match, ignoring case. Instant and predictable; use it for anything the model misses.
+2. **The LLM** (the metadata model, `Address:Model`), given the transcript, the radio vocabulary, your known fixes, and the town's street list. It is asked for a list of `from` → `to` corrections, never a rewritten transcript, and the server applies each one only if:
+   - `from` appears in the transcript exactly;
+   - no number changes, whether written as digits or words;
+   - the replacement sounds like the original;
+   - it is more than a grammar or spelling change;
+   - any street it names is in the street list;
+   - it does not replace words that are already correct radio vocabulary ("Charlie Level", "Medic 1").
+
+   A reply proposing more than 8 changes is ignored.
+
+The response's `text` is the corrected transcript; `rawText` and `corrections` show what the speech model heard and what changed. If the LLM fails or times out, the transcript comes back with only the known fixes applied, and `correctionError` says why. Send `correct=false` to skip correction for one request, or turn it off with `Correction:Enabled`.
+
+On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 calls: unit names ("Salem 221", "Medic 1", "Attention Engine 1"), radio terms ("Interior is reporting", "Charlie response", "Mile Marker") and street spellings ("Oakridge Avenue"). None of its corrections we found was wrong. It did not change any address, since v2 already heard 20 of 21. It adds about 0.6 s per call: the median was 0.88 s per call, including transcription, on a GTX 1070 shared with the LLM. The first call after the model loads takes a few seconds longer while Ollama caches the street list.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Correction:Enabled` | `true` | Correct transcripts by default. |
+| `Correction:KnownFixes` | `[]` | `[{"From": "File One", "To": "Fire Alarm"}]`; whole-word, case-insensitive. |
+| `Correction:TimeoutSeconds` | `15` | Bounds the LLM call, including waiting behind other LLM calls. |
+
 ### `Address` (LLM)
 
 | Key | Default | Purpose |
@@ -362,14 +388,21 @@ curl -X POST http://localhost:8090/transcribe \
 | `model` | no | Model id from `/models`. Defaults to `DefaultModel`. |
 | `prompt` | no | Context prompt to guide accuracy. Defaults to `DefaultPrompt`. Whisper only; Parakeet models ignore it. |
 | `includeMetadata` | no | `true` to also return incident metadata |
+| `correct` | no | `false` to skip [transcript correction](#transcript-correction) for this request. Defaults to `Correction:Enabled`. |
 | `service` | no | `police` or `fire` context for metadata. Does not change the audio decoding prompt. |
 | `defaultCity`, `defaultState` | no | Locality for this lookup. See [Default locality](#default-locality). |
 
-By default the response is only the transcript. `{"text": ""}` means the audio was blank or silent.
+The response is the transcript. `{"text": ""}` means the audio was blank or silent. With [transcript correction](#transcript-correction) on (the default), `text` is the corrected transcript, and the response adds `rawText`, `corrections` and, if the LLM failed, `correctionError`:
 
 ```json
-{ "text": "Unit 1, responding code 3 to Main and First." }
+{
+  "text": "Salem 221, go ahead. 71 Melville Circle.",
+  "rawText": "Film 221, go ahead. 71 Melville Circle.",
+  "corrections": [{ "from": "Film 221", "to": "Salem 221", "source": "model" }]
+}
 ```
+
+`source` is `list` for a known fix and `model` for an LLM correction. With `correct=false` or correction turned off, the response is only `{"text": "..."}`.
 
 With `includeMetadata=true`, the response adds `metadata` and `metadataError`:
 
@@ -809,6 +842,7 @@ for f in scripts/*.sh; do bash -n "$f"; done
 python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
 python3 scripts/test_model_switch.py        # switching Whisper models evicts the old one before loading
 python3 scripts/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
+python3 scripts/test_correction.py          # transcript correction: known fixes, LLM guards, failures
 python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration

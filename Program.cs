@@ -50,6 +50,7 @@ builder.Services.AddHttpClient("address", client => client.Timeout = Timeout.Inf
 builder.Services.AddSingleton<AddressExtractor>();
 builder.Services.AddSingleton<TransmissionAnalyzer>();
 builder.Services.AddSingleton<IncidentSummarizer>();
+builder.Services.AddSingleton<TranscriptCorrector>();
 builder.Services.AddSingleton<LocationEnricher>();
 builder.Services.AddHttpClient("geocoding", client =>
 {
@@ -130,7 +131,8 @@ app.MapGet("/models", (WhisperServerPool pool) =>
 .WithSummary("List installed transcription models (Whisper and Parakeet)")
 .Produces<ModelsResponse>();
 
-app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, TransmissionAnalyzer analyzer, AddressExtractor extractor, ILogger<Program> logger) =>
+app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, TransmissionAnalyzer analyzer, AddressExtractor extractor,
+    TranscriptCorrector corrector, ILogger<Program> logger) =>
 {
     if (!pool.IsReady())
     {
@@ -157,6 +159,9 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
     if (form.TryGetValue("includeMetadata", out var metadataValue) &&
         !bool.TryParse(metadataValue.ToString(), out includeMetadata))
         return Results.BadRequest(new ApiError("includeMetadata must be true or false."));
+    var correct = corrector.Enabled;
+    if (form.TryGetValue("correct", out var correctValue) && !bool.TryParse(correctValue.ToString(), out correct))
+        return Results.BadRequest(new ApiError("correct must be true or false."));
     var service = LocationDefaults.NormalizeService(form["service"].ToString());
     if (!LocationDefaults.ValidService(service))
         return Results.BadRequest(new ApiError(LocationDefaults.ServiceError));
@@ -184,17 +189,26 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
 
         var text = await pool.TranscribeAsync(tempPath, model, prompt, request.HttpContext.RequestAborted);
         text ??= "";
-        if (!includeMetadata) return Results.Ok(new TranscriptionResponse(text));
+        // Correction never fails the request: on a model error the transcript comes back with
+        // only the known-fixes list applied, and correctionError says why.
+        CorrectionResult? corrected = null;
+        if (correct && !string.IsNullOrWhiteSpace(text) && text.Length <= extractor.MaxTextLength)
+            corrected = await corrector.CorrectAsync(text, defaultCity, defaultState, request.HttpContext.RequestAborted);
+        var rawText = corrected is null ? null : text;
+        if (corrected is not null) text = corrected.Text;
+        if (!includeMetadata)
+            return Results.Ok(new TranscriptionResponse(text, rawText, corrected?.Corrections, corrected?.Error));
+        IResult WithMetadata(object? metadata, string? error) => Results.Ok(new TranscriptionWithMetadataResponse(
+            text, metadata, error, rawText, corrected?.Corrections, corrected?.Error));
         if (text.Length > extractor.MaxTextLength)
-            return Results.Ok(new TranscriptionWithMetadataResponse(text, null,
-                $"Transcript exceeds the {extractor.MaxTextLength}-character metadata limit."));
+            return WithMetadata(null, $"Transcript exceeds the {extractor.MaxTextLength}-character metadata limit.");
         if (string.IsNullOrWhiteSpace(text))
-            return Results.Ok(new TranscriptionWithMetadataResponse(text, new EmptyTransmissionResponse(), null));
+            return WithMetadata(new EmptyTransmissionResponse(), null);
         try
         {
             object metadata = (object?)await analyzer.AnalyzeAsync(text, service, defaultCity, defaultState,
                 request.HttpContext.RequestAborted) ?? new EmptyTransmissionResponse();
-            return Results.Ok(new TranscriptionWithMetadataResponse(text, metadata, null));
+            return WithMetadata(metadata, null);
         }
         // Any metadata failure (other than the client going away) must preserve the transcript.
         catch (Exception ex) when (!request.HttpContext.RequestAborted.IsCancellationRequested)
@@ -207,7 +221,7 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
                 System.Text.Json.JsonException => "Metadata model returned invalid or incomplete JSON.",
                 _ => "Metadata extraction failed."
             };
-            return Results.Ok(new TranscriptionWithMetadataResponse(text, null, error));
+            return WithMetadata(null, error);
         }
     }
     catch (WhisperModelException ex)
@@ -241,7 +255,7 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
 })
 .WithName("Transcribe").WithTags("Transcription")
 .WithSummary("Transcribe a WAV audio upload with optional incident metadata")
-.WithDescription("Set includeMetadata=true for metadata and location lookup. Optional service is police/fire. defaultCity/defaultState provide request-scoped locality hints; spoken locality takes precedence. The default response remains {text}. Metadata failures preserve the text and return metadata:null with metadataError.")
+.WithDescription("Transcript correction (Correction:Enabled, on by default; send correct=false to skip it) fixes misheard words with the known-fixes list and the LLM; text is then the corrected transcript, with rawText and the list of corrections alongside. Set includeMetadata=true for metadata and location lookup. Optional service is police/fire. defaultCity/defaultState provide request-scoped locality hints; spoken locality takes precedence. The default response remains {text}. Metadata failures preserve the text and return metadata:null with metadataError.")
 .Produces<TranscriptionResponse>()
 .Produces<ApiError>(400).Produces<ApiError>(500).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 

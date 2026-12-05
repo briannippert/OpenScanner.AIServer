@@ -71,3 +71,7 @@ jobs:
       - name: Settings web UI and Parakeet routing tests
         run: python3 scripts/test_admin.py
         timeout-minutes: 5
+
+      - name: Transcript correction tests
+        run: python3 scripts/test_correction.py
+        timeout-minutes: 5
