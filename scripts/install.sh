@@ -334,7 +334,7 @@ else
     source "$NEW/scripts/setup_ollama.sh"
     if [ -z "$PROMPT_IN" ] && [ -z "$LLM_MODEL_CHOICE" ]; then
         # Nobody to ask: keep the configured model.
-        LLM_MODEL_CHOICE="${Address__Model:-$(setting '.Address.Model' 'qwen3:4b')}"
+        LLM_MODEL_CHOICE="${Address__Model:-$(setting '.Address.Model' 'gemma4:e4b')}"
     fi
     if [ -z "$OLLAMA_URL_CHOICE" ] && [ -z "${Address__OllamaUrl:-}" ]; then
         OLLAMA_URL_CHOICE=$(setting '.Address.OllamaUrl' 'http://127.0.0.1:11434/')
@@ -572,7 +572,7 @@ fi
 
 # Reserve memory for the co-located address model. Set to 0 when Ollama runs
 # elsewhere or address extraction is unused. This is a budget, not enforcement.
-ADDRESS_RESERVE_MB=$(setting '.Address.ReservedVramMb' '3500')
+ADDRESS_RESERVE_MB=$(setting '.Address.ReservedVramMb' '4000')
 if ! [[ "$ADDRESS_RESERVE_MB" =~ ^[0-9]+$ ]] || [ "${#ADDRESS_RESERVE_MB}" -gt 6 ]; then
     die "Address.ReservedVramMb must be an integer from 0 to 999999."
 fi

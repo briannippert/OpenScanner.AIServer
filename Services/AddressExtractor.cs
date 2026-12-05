@@ -602,7 +602,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     /// </summary>
     private (string Model, bool Think, int ThinkTokens) ModelFor(bool contextual)
     {
-        var model = config["Address:Model"] ?? "qwen3:4b";
+        var model = config["Address:Model"] ?? "gemma4:e4b";
         if (!contextual) return (model, false, 0);
         var think = config.GetValue("Address:ContextThink", false);
         return (LocationDefaults.Normalize(config["Address:ContextModel"]) ?? model, think,
