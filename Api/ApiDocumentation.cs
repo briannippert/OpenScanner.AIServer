@@ -7,10 +7,11 @@ namespace OpenScanner.AIServer.Api;
 public sealed record ApiError(string Error);
 public sealed record TranscriptionResponse(string Text);
 public sealed record TranscriptionWithMetadataResponse(string Text, object? Metadata, string? MetadataError);
-public sealed record ModelInfo(string Id, string Label);
+/// <summary>An installed model; engine is "whisper" or "parakeet" (Parakeet ignores the prompt).</summary>
+public sealed record ModelInfo(string Id, string Label, string Engine);
 public sealed record ModelsResponse(IReadOnlyList<ModelInfo> Models);
 public sealed record HealthResponse(string Status, string Version, string DefaultModel, bool BinaryFound,
-    bool DefaultModelFound, IReadOnlyList<string> LoadedModels, string Acceleration,
+    bool ParakeetBinaryFound, bool DefaultModelFound, IReadOnlyList<string> LoadedModels, string Acceleration,
     string Cpu, string? Gpu, int? GpuMemoryMb, IReadOnlyList<GazetteerCity> Gazetteer);
 public sealed record AddressResponse(string? Address, string? HouseNumber, string? Street,
     string? Unit, string? City, string? State, string? PostalCode, string? Country, string? CrossStreet,
@@ -97,7 +98,7 @@ public sealed class TranscriptionOperationFilter : IOperationFilter
                         {
                             ["file"] = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary", Description = "WAV audio (16 kHz mono recommended)." },
                             ["model"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Optional model ID from /models; defaults to the configured model." },
-                            ["prompt"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Optional decoding context; defaults to the configured prompt." },
+                            ["prompt"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Optional decoding context for Whisper models; defaults to the configured prompt. Parakeet models ignore it." },
                             ["includeMetadata"] = new OpenApiSchema { Type = JsonSchemaType.Boolean, Description = "Set true to extract incident metadata and location from the transcript; defaults to false." },
                             ["service"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Optional police or fire context for metadata extraction." },
                             ["defaultCity"] = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = 100, Description = "User's default city for metadata lookup; spoken city takes precedence. Falls back to server configuration." },

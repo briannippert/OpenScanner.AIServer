@@ -18,6 +18,8 @@ Unlike a per-clip `whisper-cli` invocation, this server keeps models **resident 
 - [Installer reference](#installer-reference)
 - [Manual setup](#manual-setup)
 - [Configuration](#configuration)
+- [Settings web UI](#settings-web-ui)
+- [Parakeet models](#parakeet-models)
 - [API](#api)
 - [How location lookup works](#how-location-lookup-works)
 - [GPU memory: sharing a card between Whisper and the LLM](#gpu-memory-sharing-a-card-between-whisper-and-the-llm)
@@ -38,7 +40,7 @@ The installer will:
 
 1. Install the few system packages the server needs (ffmpeg, jq, and similar)
 2. Download the release for your CPU architecture and verify its checksum
-3. Prompt for a default Whisper model (pre-warmed at startup) and a port (default `8090`)
+3. Prompt for a default transcription model, Whisper or [Parakeet](#parakeet-models) (pre-warmed at startup), and a port (default `8090`)
 4. Install and start Ollama, and prompt for the metadata/address LLM (default `gemma4:e4b`)
 5. Set up `whisper-server`: the prebuilt CPU build from the release, or a CUDA build compiled on the machine when an NVIDIA GPU is present (see [Whisper and the GPU](#whisper-and-the-gpu))
 6. Download missing models, then verify that Whisper loads and the LLM produces structured JSON
@@ -94,14 +96,14 @@ Options that take a value accept either `--port 8099` or `--port=8099`.
 | `--tarball PATH` | Install from a local release tarball instead of downloading one. |
 | `--migrate-from DIR` | Carry settings and models over from a git-clone install at `DIR`. Normally detected automatically. |
 | `--port N` | Set the listening port and skip the prompt. |
-| `--whisper-model NAME` | Set the default Whisper model and skip the prompt. |
+| `--whisper-model NAME` | Set the default transcription model and skip the prompt: a Whisper model such as `large-v3-turbo-q5_0`, or a Parakeet model such as `parakeet-tdt-0.6b-v2-q8_0` (the default). |
 | `--llm-model NAME` | Select the Ollama model and skip the prompt. `--ollama-model` is an alias. |
 | `--ollama-url URL` | Override the Ollama origin. Otherwise `Address:OllamaUrl` is used. |
 | `--upgrade-ollama` | Force an upgrade of the managed local Ollama using the official installer. |
 | `--skip-ollama` | Leave Ollama and the `Address` settings untouched. Cannot be combined with the model, URL, or upgrade options. |
 | `--cpu-only` | Do not build or use GPU acceleration, even if an NVIDIA GPU is present. |
-| `--rebuild-whisper` | Rebuild `whisper-server` on this machine, for example after changing the CUDA toolkit. |
-| `--no-model` | Do not download or check the Whisper model. |
+| `--rebuild-whisper` | Rebuild `whisper-server` and `parakeet-server` on this machine, for example after changing the CUDA toolkit. |
+| `--no-model` | Do not download or check the transcription model. |
 | `--user NAME` | Account the service runs as. The default is the user running the installer. |
 | `--yes` | Never prompt. Keeps the current settings, or uses the defaults on a first install. |
 | `--help` | Show all options. |
@@ -114,12 +116,12 @@ Everything lives under `/opt/openscanner-ai` (set `OPENSCANNER_AI_HOME` to use a
 
 | Path | Contents | On update |
 |---|---|---|
-| `app/` | The release: the self-contained server, the prebuilt `whisper-server`, and the install scripts | Replaced |
+| `app/` | The release: the self-contained server, the prebuilt `whisper-server` and `parakeet-server`, and the install scripts | Replaced |
 | `app.prev/` | The previous release, kept for rollback | Replaced |
 | `config/appsettings.json` | Your settings, layered over the release's defaults | Kept |
-| `whisper/models/` | Downloaded Whisper models | Kept |
+| `whisper/models/` | Downloaded Whisper and Parakeet models | Kept |
 | `data/gazetteer/` | Downloaded street and business lists, one file per city | Kept, refreshed monthly |
-| `whisper/bin/` | A `whisper-server` compiled on this machine, when one was needed | Kept, rebuilt when the release moves to a newer whisper.cpp |
+| `whisper/bin/` | A `whisper-server` and `parakeet-server` compiled on this machine, when one was needed | Kept, rebuilt when the release moves to a newer whisper.cpp or the build has no `parakeet-server` |
 
 ### Whisper and the GPU
 
@@ -184,7 +186,7 @@ Without `--urls`, the development default is port 5000.
 
 ## Configuration
 
-On an installed server, put your settings in `/opt/openscanner-ai/config/appsettings.json` and restart the service (`sudo systemctl restart openscanner-ai`). The file only needs the values you want to change; everything else comes from the release's defaults, and the installer writes the Whisper and LLM values there for you. For example:
+The easiest way to change settings after install is the [settings web UI](#settings-web-ui). To edit by hand, put your settings in `/opt/openscanner-ai/config/appsettings.json`; changes are picked up without a restart. The file only needs the values you want to change; everything else comes from the release's defaults, and the installer writes the Whisper and LLM values there for you. For example:
 
 ```json
 {
@@ -192,7 +194,7 @@ On an installed server, put your settings in `/opt/openscanner-ai/config/appsett
 }
 ```
 
-When running from source, edit `appsettings.json` in the checkout instead. Either way, any setting can also be overridden with an environment variable that uses double underscores, for example `Address__Model=qwen3:1.7b` or `Geocoding__TimeoutSeconds=60`.
+When running from source, edit `appsettings.json` in the checkout, or put overrides in `appsettings.Local.json` (git-ignored; the web UI writes there). Either way, any setting can also be overridden with an environment variable that uses double underscores, for example `Address__Model=qwen3:1.7b` or `Geocoding__TimeoutSeconds=60`.
 
 ### `Whisper`
 
@@ -200,7 +202,8 @@ When running from source, edit `appsettings.json` in the checkout instead. Eithe
 |---|---|---|
 | `ModelsDir` | — | Directory of `ggml-*.bin` models. Also drives `/models`. |
 | `WhisperServerBinary` | — | Path to the built `whisper-server` binary. |
-| `DefaultModel` | `large-v3-turbo-q5_0` | Model pre-warmed at startup and used when a request omits `model`. |
+| `ParakeetServerBinary` | `parakeet-server` beside `whisper-server` | Path to the built `parakeet-server` binary, which runs `parakeet-*` models. |
+| `DefaultModel` | `parakeet-tdt-0.6b-v2-q8_0` | Model pre-warmed at startup and used when a request omits `model`. Whisper or Parakeet. |
 | `BasePort` | `8100` | First loopback port for spawned `whisper-server` processes. |
 | `InstancesPerModel` | `1` | Processes per model, which sets the concurrency for a single model. |
 | `MaxResidentModels` | `1` | Distinct models kept in memory. Loading another model first evicts the least recently used one and waits for it to exit, so switching models needs memory for only one at a time. A model with requests in flight is evicted after they finish. |
@@ -208,11 +211,46 @@ When running from source, edit `appsettings.json` in the checkout instead. Eithe
 | `UseGpu` | `true` | Set to `false` to disable the GPU. |
 | `StartupTimeoutSeconds` | `120` | How long to wait for a model to load. |
 | `TimeoutSeconds` | `120` | Per-inference request timeout. |
-| `DefaultPrompt` | radio prompt | Decoding bias used when a request omits `prompt`. |
+| `DefaultPrompt` | radio prompt | Decoding bias used when a request omits `prompt`. Whisper only; Parakeet takes no prompt. |
 
 Ports `BasePort` … `BasePort + InstancesPerModel × MaxResidentModels` are used internally and bound only to `127.0.0.1`. Only the .NET server's own port is exposed on the network.
 
-If a `whisper-server` process exits unexpectedly, the next request for that model replaces it automatically. A model load that is in progress continues even if the requesting client disconnects.
+If a `whisper-server` process exits unexpectedly, the next request for that model replaces it automatically. A model load that is in progress continues even if the requesting client disconnects. When `DefaultModel`, `UseGpu`, `Threads`, `InstancesPerModel` or `MaxResidentModels` change, loaded models are restarted with the new values once their in-flight requests finish.
+
+## Settings web UI
+
+Open the server's address in a browser (for example `http://192.168.1.100:8090/`, which redirects to `/admin/`). It has these tabs:
+
+| Tab | What it does |
+|---|---|
+| **Status** | Transcription readiness and loaded models, CPU/GPU and live VRAM use, Ollama reachability and loaded models, street lists |
+| **Transcription**, **LLM**, **Location** | Edit settings, including the known-places list. Changes are validated, written to `config/appsettings.json` (the previous file is kept as `appsettings.json.prev`), and take effect without a restart |
+| **Models** | Download Whisper and Parakeet models from a fixed catalog, delete unused ones, and pull Ollama models, with progress |
+| **Test** | Upload a clip and transcribe it with one or two models side by side, with timings |
+| **Logs** | The server's recent log entries (the last 2,000), with level and text filters |
+
+There is no login: like the rest of the API, the UI trusts your network, so don't expose the port to the internet. To limit what a visitor could do, the UI cannot change binary paths, the models directory or the port (re-run the installer for those), it can only download models from its built-in catalog, and its API refuses requests from other websites. A setting overridden by an environment variable is shown as locked.
+
+## Parakeet models
+
+Besides Whisper, the server runs NVIDIA's Parakeet TDT 0.6B models through whisper.cpp's Parakeet support, using `parakeet-server` (in [`native/parakeet-server`](native/parakeet-server), built by `scripts/build_whisper.sh` alongside `whisper-server`). Any model whose id starts with `parakeet-` runs in `parakeet-server`; it is listed by `/models` with `"engine": "parakeet"` and requested like any other model.
+
+The default is the English-only [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0, by NVIDIA). No ggml file of it is published, so [`scripts/convert_parakeet.sh`](scripts/convert_parakeet.sh) builds one on the machine: it downloads NVIDIA's checkpoint (2.5 GB) and CPU-only PyTorch (~1 GB) into a temporary directory, converts with whisper.cpp's converter, quantizes to q8_0 (629 MB), and deletes the rest. It takes about a minute and needs `python3-venv`. The installer runs it when v2 is chosen, and the web UI's **Models** tab offers it as **Build**. The multilingual v3 downloads ready-made from [ggml-org/parakeet-GGUF](https://huggingface.co/ggml-org/parakeet-GGUF).
+
+On 30 Salem Fire and Police calls on a GTX 1070:
+
+| | `parakeet-tdt-0.6b-v2-q8_0` | `parakeet-tdt-0.6b-v3-q8_0` | `large-v3-turbo-q5_0` |
+|---|---|---|---|
+| Addresses heard correctly (of 21) | 20 | 18 | 21 |
+| Mean time per call (GPU) | 315 ms | 290 ms | 854 ms |
+| VRAM per instance | ~960 MB | ~890 MB | ~950 MB |
+
+- **v2 keeps transmission openings** (the unit and address) that the multilingual v3 often drops. v3 appears to mistake noisy radio for another language.
+- **v2 writes most numbers as digits.** v3 writes them as words ("eleven Tyler Street").
+- **Neither adds text that wasn't said,** which Whisper does on squelch and background noise ("*phone rings*").
+- **Parakeet ignores the prompt**, so channel vocabulary does not help it. Whisper turbo still catches a few short call signs v2 misses ("Channel 117").
+
+Compare models on your own audio in the web UI's **Test** tab; switching the default there takes effect without a restart.
 
 ### `Address` (LLM)
 
@@ -252,7 +290,7 @@ Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens`
 | Endpoint | Purpose |
 |---|---|
 | [`GET /health`](#get-health) | Server status, loaded models, and hardware |
-| [`GET /models`](#get-models) | Installed Whisper models |
+| [`GET /models`](#get-models) | Installed Whisper and Parakeet models |
 | [`POST /transcribe`](#post-transcribe) | Transcribe a WAV file, optionally with incident metadata |
 | [`POST /transmission`](#post-transmission) | Extract incident metadata and location from a transcript |
 | [`POST /v2/transmission`](#post-v2transmission) | The same for the newest call, using earlier calls and radio IDs as context |
@@ -281,6 +319,7 @@ The LLM endpoints work independently of Whisper readiness.
   "version": "0.1.42+abc1234def",
   "defaultModel": "large-v3-turbo-q5_0",
   "binaryFound": true,
+  "parakeetBinaryFound": true,
   "defaultModelFound": true,
   "loadedModels": ["large-v3-turbo-q5_0"],
   "acceleration": "GPU (CUDA)",
@@ -297,10 +336,13 @@ The LLM endpoints work independently of Whisper readiness.
 
 ### GET /models
 
-Lists the models installed in `ModelsDir`. OpenScanner queries this to populate its remote-model dropdown.
+Lists the models installed in `ModelsDir` whose server binary is present. OpenScanner queries this to populate its remote-model dropdown. `engine` is `whisper` or `parakeet`.
 
 ```json
-{ "models": [ { "id": "large-v3-turbo-q5_0", "label": "large-v3-turbo-q5_0" }, { "id": "small.en", "label": "small.en" } ] }
+{ "models": [
+  { "id": "large-v3-turbo-q5_0", "label": "large-v3-turbo-q5_0", "engine": "whisper" },
+  { "id": "parakeet-tdt-0.6b-v3-q8_0", "label": "parakeet-tdt-0.6b-v3-q8_0", "engine": "parakeet" }
+] }
 ```
 
 ### POST /transcribe
@@ -318,7 +360,7 @@ curl -X POST http://localhost:8090/transcribe \
 |---|---|---|
 | `file` | yes | WAV audio file |
 | `model` | no | Model id from `/models`. Defaults to `DefaultModel`. |
-| `prompt` | no | Context prompt to guide accuracy. Defaults to `DefaultPrompt`. |
+| `prompt` | no | Context prompt to guide accuracy. Defaults to `DefaultPrompt`. Whisper only; Parakeet models ignore it. |
 | `includeMetadata` | no | `true` to also return incident metadata |
 | `service` | no | `police` or `fire` context for metadata. Does not change the audio decoding prompt. |
 | `defaultCity`, `defaultState` | no | Locality for this lookup. See [Default locality](#default-locality). |
@@ -766,6 +808,7 @@ dotnet build
 for f in scripts/*.sh; do bash -n "$f"; done
 python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
 python3 scripts/test_model_switch.py        # switching Whisper models evicts the old one before loading
+python3 scripts/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
 python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration

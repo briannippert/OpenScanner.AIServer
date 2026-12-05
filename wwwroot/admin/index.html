@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenScanner AI Server</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>OpenScanner AI Server</h1>
+    <span id="version" class="muted"></span>
+  </header>
+  <nav id="tabs">
+    <button data-tab="status" class="active">Status</button>
+    <button data-tab="Transcription">Transcription</button>
+    <button data-tab="LLM">LLM</button>
+    <button data-tab="Location">Location</button>
+    <button data-tab="models">Models</button>
+    <button data-tab="test">Test</button>
+    <button data-tab="logs">Logs</button>
+  </nav>
+  <main>
+    <section id="tab-status" class="tab active">
+      <div id="status-cards" class="cards"></div>
+    </section>
+
+    <section id="tab-settings" class="tab">
+      <form id="settings-form" autocomplete="off">
+        <div id="settings-fields"></div>
+        <div class="actions">
+          <button type="submit" class="primary" id="save-settings" disabled>Save</button>
+          <button type="button" id="reset-settings" disabled>Discard changes</button>
+          <span id="settings-message"></span>
+        </div>
+        <p class="muted small">Saved to <code id="settings-file"></code>. Changes apply without a restart; changing the
+          default model, GPU, threads or instance counts reloads the transcription models.</p>
+      </form>
+    </section>
+
+    <section id="tab-models" class="tab">
+      <h2>Installed transcription models</h2>
+      <table id="installed-models"></table>
+      <h2>Download</h2>
+      <table id="catalog-models"></table>
+      <h2>Ollama models</h2>
+      <div id="ollama-models"></div>
+      <form id="ollama-pull" class="inline">
+        <input id="ollama-name" placeholder="e.g. gemma4:e4b" required>
+        <button type="submit">Pull</button>
+      </form>
+      <h2>Jobs</h2>
+      <div id="jobs"></div>
+    </section>
+
+    <section id="tab-test" class="tab">
+      <form id="test-form">
+        <label>Audio clip <input type="file" id="test-file" accept="audio/*,.wav" required></label>
+        <div class="row">
+          <label>Model A <select id="test-model-a"></select></label>
+          <label>Model B <select id="test-model-b"><option value="">(none)</option></select></label>
+        </div>
+        <label>Prompt (Whisper only; blank uses the default prompt)
+          <textarea id="test-prompt" rows="2"></textarea></label>
+        <button type="submit" class="primary" id="test-run">Transcribe</button>
+        <span id="test-message"></span>
+      </form>
+      <audio id="test-audio" controls hidden></audio>
+      <div id="test-results" class="cards"></div>
+    </section>
+
+    <section id="tab-logs" class="tab">
+      <div class="row">
+        <label>Level <select id="log-level">
+          <option>Debug</option><option selected>Information</option><option>Warning</option><option>Error</option>
+        </select></label>
+        <label>Filter <input id="log-filter" placeholder="text or category"></label>
+        <label class="check"><input type="checkbox" id="log-follow" checked> Follow</label>
+      </div>
+      <div id="log-view"></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

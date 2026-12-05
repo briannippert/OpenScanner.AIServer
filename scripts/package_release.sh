@@ -10,8 +10,10 @@
 #   openscanner-ai/
 #     VERSION            the server version
 #     server/            the published server
-#     whisper/           portable CPU build of whisper-server (see build_whisper.sh)
-#     scripts/           install.sh, apply_update.sh, uninstall.sh, build_whisper.sh, setup_ollama.sh
+#     whisper/           portable CPU build of whisper-server and parakeet-server (see build_whisper.sh)
+#     native/            parakeet-server's source, for build_whisper.sh on machines that build their own
+#     scripts/           install.sh, apply_update.sh, uninstall.sh, build_whisper.sh, setup_ollama.sh,
+#                        convert_parakeet.sh
 #
 # --whisper-dir points at the output of build_whisper.sh for the *same*
 # architecture. Without it the tarball ships no whisper-server and the installer
@@ -49,7 +51,7 @@ dotnet publish "$PROJECT" -c Release -r "$RID" --self-contained true -o "$APP/se
 
 # The installer writes the Whisper paths for the machine it runs on; do not ship
 # the ones from whichever checkout built this release.
-SETTINGS=$(jq 'del(.Whisper.ModelsDir, .Whisper.WhisperServerBinary)' "$APP/server/appsettings.json")
+SETTINGS=$(jq 'del(.Whisper.ModelsDir, .Whisper.WhisperServerBinary, .Whisper.ParakeetServerBinary)' "$APP/server/appsettings.json")
 printf '%s\n' "$SETTINGS" > "$APP/server/appsettings.json"
 rm -f "$APP/server/appsettings.Development.json"
 
@@ -60,13 +62,17 @@ echo "${VERSION:-unknown}" > "$APP/VERSION"
 
 if [ -n "$WHISPER_DIR" ]; then
     [ -x "$WHISPER_DIR/bin/whisper-server" ] || { echo "No whisper-server in $WHISPER_DIR" >&2; exit 1; }
+    for b in parakeet-server parakeet-quantize; do
+        [ -x "$WHISPER_DIR/bin/$b" ] || { echo "No $b in $WHISPER_DIR (rebuild it with build_whisper.sh)" >&2; exit 1; }
+    done
     cp -a "$WHISPER_DIR" "$APP/whisper"
 else
     echo "==> No --whisper-dir given: tarball will not include whisper-server"
 fi
 
-mkdir -p "$APP/scripts"
-for s in install.sh apply_update.sh uninstall.sh build_whisper.sh setup_ollama.sh; do
+mkdir -p "$APP/scripts" "$APP/native"
+cp -r "$ROOT/native/parakeet-server" "$APP/native/parakeet-server"
+for s in install.sh apply_update.sh uninstall.sh build_whisper.sh setup_ollama.sh convert_parakeet.sh; do
     install -m 755 "$ROOT/scripts/$s" "$APP/scripts/$s"
 done
 if [ -f "$ROOT/LICENSE" ]; then cp "$ROOT/LICENSE" "$APP/"; fi

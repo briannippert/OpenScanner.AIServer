@@ -16,7 +16,8 @@
 #   --tarball <path>        install from a local release tarball instead of downloading
 #   --migrate-from <dir>    carry settings and models over from an old git-clone install
 #   --port <n>              port to listen on (otherwise prompted; default 8090)
-#   --whisper-model <name>  default Whisper model (otherwise prompted)
+#   --whisper-model <name>  default transcription model, Whisper or Parakeet
+#                           (e.g. parakeet-tdt-0.6b-v2-q8_0; otherwise prompted)
 #   --llm-model <name>      Ollama model (otherwise prompted; --ollama-model is an alias)
 #   --ollama-url <url>      Ollama origin (otherwise the configured Address:OllamaUrl)
 #   --upgrade-ollama        force an upgrade of the managed local Ollama
@@ -31,8 +32,8 @@
 #   app/        the release; replaced wholesale by every update
 #   app.prev/   the previous release, kept for rollback
 #   config/     appsettings.json overrides             (kept across updates)
-#   whisper/    models, and a whisper-server built on this machine if one was
-#               needed (always the case with an NVIDIA GPU)
+#   whisper/    models, and a whisper-server/parakeet-server built on this machine
+#               if one was needed (always the case with an NVIDIA GPU)
 set -euo pipefail
 
 REPO_SLUG="briannippert/OpenScanner.AIServer"
@@ -279,31 +280,34 @@ setting() {
 }
 
 log_step "Whisper model"
-CURRENT_MODEL=$(setting '.Whisper.DefaultModel' 'large-v3-turbo-q5_0')
+CURRENT_MODEL=$(setting '.Whisper.DefaultModel' 'parakeet-tdt-0.6b-v2-q8_0')
 if [ -n "$WHISPER_MODEL_CHOICE" ]; then
     WHISPER_MODEL="$WHISPER_MODEL_CHOICE"
 elif [ -z "$PROMPT_IN" ]; then
     WHISPER_MODEL="$CURRENT_MODEL"
 else
     echo ""
-    echo -e "  Default Whisper model to keep resident (models can be switched per-request"
-    echo -e "  from OpenScanner; this one is pre-warmed at startup):"
+    echo -e "  Default transcription model to keep resident (models can be switched per-request"
+    echo -e "  from OpenScanner or in the web UI; this one is pre-warmed at startup):"
     echo ""
-    echo -e "    ${BOLD}1)${NC} tiny.en              - Fastest, lowest accuracy (~75 MB)"
-    echo -e "    ${BOLD}2)${NC} base.en              - Fast, decent accuracy (~150 MB)"
-    echo -e "    ${BOLD}3)${NC} small.en             - Good balance (~500 MB)"
-    echo -e "    ${BOLD}4)${NC} medium.en            - High accuracy, slower (~1.5 GB)"
-    echo -e "    ${BOLD}5)${NC} large-v3-turbo-q5_0  - Best accuracy, fast on GPU (~550 MB) [recommended]"
-    echo -e "    ${BOLD}6)${NC} large-v3             - Best accuracy, slowest (~3 GB)"
+    echo -e "    ${BOLD}1)${NC} parakeet-tdt-0.6b-v2-q8_0  - NVIDIA Parakeet v2 (English). ~3x faster than turbo, fast on CPU"
+    echo -e "                                     (~630 MB; built here from NVIDIA's checkpoint, ~3.5 GB of downloads) [recommended]"
+    echo -e "    ${BOLD}2)${NC} large-v3-turbo-q5_0        - Whisper. Most accurate on scanner audio, fast on GPU (~550 MB)"
+    echo -e "    ${BOLD}3)${NC} large-v3                   - Whisper. Slowest (~3 GB)"
+    echo -e "    ${BOLD}4)${NC} medium.en                  - Whisper. High accuracy, slower (~1.5 GB)"
+    echo -e "    ${BOLD}5)${NC} small.en                   - Whisper. Good balance (~500 MB)"
+    echo -e "    ${BOLD}6)${NC} base.en                    - Whisper. Fast, decent accuracy (~150 MB)"
+    echo -e "    ${BOLD}7)${NC} tiny.en                    - Whisper. Fastest, lowest accuracy (~75 MB)"
     echo ""
-    ask "Select a model [1-6] (press Enter to keep ${BOLD}$CURRENT_MODEL${NC}): "
+    ask "Select a model [1-7] (press Enter to keep ${BOLD}$CURRENT_MODEL${NC}): "
     case "$REPLY" in
-        1) WHISPER_MODEL="tiny.en" ;;
-        2) WHISPER_MODEL="base.en" ;;
-        3) WHISPER_MODEL="small.en" ;;
+        1) WHISPER_MODEL="parakeet-tdt-0.6b-v2-q8_0" ;;
+        2) WHISPER_MODEL="large-v3-turbo-q5_0" ;;
+        3) WHISPER_MODEL="large-v3" ;;
         4) WHISPER_MODEL="medium.en" ;;
-        5) WHISPER_MODEL="large-v3-turbo-q5_0" ;;
-        6) WHISPER_MODEL="large-v3" ;;
+        5) WHISPER_MODEL="small.en" ;;
+        6) WHISPER_MODEL="base.en" ;;
+        7) WHISPER_MODEL="tiny.en" ;;
         *) WHISPER_MODEL="$CURRENT_MODEL" ;;
     esac
 fi
@@ -361,10 +365,17 @@ bundled_whisper_ok() {
     for flag in $(cat "$NEW/whisper/REQUIRES" 2> /dev/null); do
         grep -m1 -E '^(flags|Features)' /proc/cpuinfo | grep -w "$flag" > /dev/null || return 1
     done
-    "$bin" --help > /dev/null 2>&1
+    "$bin" --help > /dev/null 2>&1 && "$NEW/whisper/bin/parakeet-server" --help > /dev/null 2>&1 &&
+        [ -x "$NEW/whisper/bin/parakeet-quantize" ]
 }
 device_whisper_ok() {
     [ -x "$DEVICE_WHISPER/bin/whisper-server" ] && "$DEVICE_WHISPER/bin/whisper-server" --help > /dev/null 2>&1
+}
+# A build from before Parakeet support has no parakeet-server: it is rebuilt rather
+# than reused, but still kept as the fallback if that rebuild fails.
+device_parakeet_ok() {
+    [ -x "$DEVICE_WHISPER/bin/parakeet-server" ] && "$DEVICE_WHISPER/bin/parakeet-server" --help > /dev/null 2>&1 &&
+        [ -x "$DEVICE_WHISPER/bin/parakeet-quantize" ]
 }
 device_backend() { cat "$DEVICE_WHISPER/BACKEND" 2> /dev/null || echo "cpu"; }
 build_device_whisper() {
@@ -391,7 +402,7 @@ if [ "$CPU_ONLY" = false ] && has_nvidia; then
     GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2> /dev/null | head -n1 || true)
     log_success "NVIDIA GPU detected: ${GPU_NAME:-unknown}"
     # A CUDA build is tied to this machine's CUDA version, so it is built here.
-    if [ "$REBUILD_WHISPER" = false ] && device_whisper_ok && [ "$(device_backend)" = "cuda" ] &&
+    if [ "$REBUILD_WHISPER" = false ] && device_whisper_ok && device_parakeet_ok && [ "$(device_backend)" = "cuda" ] &&
         [ "$(cat "$DEVICE_WHISPER/VERSION" 2> /dev/null)" = "$BUNDLED_VERSION" ]; then
         log_success "Using the GPU whisper-server already built on this machine."
         use_device_whisper
@@ -405,7 +416,7 @@ if [ "$CPU_ONLY" = false ] && has_nvidia; then
             log_success "whisper-server built with GPU acceleration."
             use_device_whisper
         elif device_whisper_ok && [ "$(device_backend)" = "cuda" ]; then
-            log_warn "The CUDA build failed; keeping the GPU whisper-server built earlier."
+            log_warn "The CUDA build failed; keeping the GPU whisper-server built earlier (Parakeet models need a successful rebuild)."
             use_device_whisper
         else
             log_warn "The CUDA build failed; falling back to CPU transcription. Re-run with --rebuild-whisper once CUDA is fixed."
@@ -421,7 +432,7 @@ if [ -z "$WHISPER_NOW" ]; then
         # A copy built here by an earlier install is no longer the one in use.
         remove_device_whisper
         WHISPER_NOW="$NEW/whisper"; WHISPER_FINAL="$HOME_DIR/app/whisper"
-    elif [ "$REBUILD_WHISPER" = false ] && device_whisper_ok && [ "$(device_backend)" = "cpu" ]; then
+    elif [ "$REBUILD_WHISPER" = false ] && device_whisper_ok && device_parakeet_ok && [ "$(device_backend)" = "cpu" ]; then
         log_success "Using the whisper-server previously built on this machine."
         use_device_whisper
     else
@@ -516,16 +527,36 @@ fi
 MODELS_DIR="$HOME_DIR/whisper/models"
 MODEL_BIN="$MODELS_DIR/ggml-$WHISPER_MODEL.bin"
 
+# Parakeet models (parakeet-*) run in parakeet-server. v3 comes ready-made from
+# ggml-org's Hugging Face repo; v2 has no published ggml file, so it is converted here
+# from NVIDIA's checkpoint (convert_parakeet.sh, which needs python3-venv). Everything
+# else is a Whisper model from whisper.cpp's downloader.
+is_parakeet() { [[ "$WHISPER_MODEL" == parakeet-* ]]; }
 download_model() {
-    log_info "Downloading Whisper model ($WHISPER_MODEL)..."
-    bash "$WHISPER_NOW/download-ggml-model.sh" "$WHISPER_MODEL" "$MODELS_DIR"
+    log_info "Downloading transcription model ($WHISPER_MODEL)..."
+    if [[ "$WHISPER_MODEL" == parakeet-tdt-0.6b-v2-q8_0 ]]; then
+        log_info "Building it from NVIDIA's checkpoint (about a minute plus ~3.5 GB of downloads)..."
+        sudo apt-get install -y -qq python3-venv > /dev/null || return 1
+        bash "$NEW/scripts/convert_parakeet.sh" "$WHISPER_NOW" "$MODELS_DIR" nvidia/parakeet-tdt-0.6b-v2
+    elif is_parakeet; then
+        mkdir -p "$MODELS_DIR"
+        curl -fL --progress-bar -o "$MODEL_BIN.part" \
+            "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-$WHISPER_MODEL.bin" &&
+            mv "$MODEL_BIN.part" "$MODEL_BIN" || { rm -f "$MODEL_BIN.part"; return 1; }
+    else
+        bash "$WHISPER_NOW/download-ggml-model.sh" "$WHISPER_MODEL" "$MODELS_DIR"
+    fi
 }
+verify_cli() { if is_parakeet; then echo "$WHISPER_NOW/bin/parakeet-cli"; else echo "$WHISPER_NOW/bin/whisper-cli"; fi; }
 verify_model() {
     # Loading the model reads every tensor, so a truncated file fails here. Run on
-    # CPU (-ng) with a 1s decode so this is a fast integrity check, not a benchmark,
-    # and independent of available VRAM.
-    "$WHISPER_NOW/bin/whisper-cli" -m "$MODEL_BIN" -f "$WHISPER_NOW/samples/jfk.wav" \
-        -ng -nt -d 1000 > /dev/null 2>&1
+    # CPU (-ng) so this is an integrity check independent of available VRAM; Whisper
+    # decodes only 1s, Parakeet is fast enough to run the whole 11s sample.
+    if is_parakeet; then
+        "$(verify_cli)" -m "$MODEL_BIN" -f "$WHISPER_NOW/samples/jfk.wav" -ng -np > /dev/null 2>&1
+    else
+        "$(verify_cli)" -m "$MODEL_BIN" -f "$WHISPER_NOW/samples/jfk.wav" -ng -nt -d 1000 > /dev/null 2>&1
+    fi
 }
 
 if [ "$FETCH_MODEL" = false ]; then
@@ -538,7 +569,7 @@ else
     # skipped forever because the file "exists", and whisper-server would fail to
     # load it. So every model is load-tested, and re-downloaded once if that fails.
     [ -f "$MODEL_BIN" ] || download_model || die "Could not download the Whisper model. Check network access and free disk space."
-    if [ -x "$WHISPER_NOW/bin/whisper-cli" ] && [ -f "$WHISPER_NOW/samples/jfk.wav" ]; then
+    if [ -x "$(verify_cli)" ] && [ -f "$WHISPER_NOW/samples/jfk.wav" ]; then
         log_info "Verifying model integrity..."
         if ! verify_model; then
             log_warn "Model failed to load (incomplete/corrupt download). Re-downloading..."
@@ -548,7 +579,7 @@ else
         fi
         log_success "Whisper model ready and verified."
     else
-        log_success "Whisper model downloaded (skipped load check: whisper-cli/sample unavailable)."
+        log_success "Model downloaded (skipped load check: $(basename "$(verify_cli)")/sample unavailable)."
     fi
 fi
 
@@ -607,14 +638,16 @@ else
 fi
 
 WHISPER_BIN="$WHISPER_FINAL/bin/whisper-server"
+PARAKEET_BIN="$WHISPER_FINAL/bin/parakeet-server"
 UPDATED=$(jq \
     --arg bin "$WHISPER_BIN" \
+    --arg parakeetBin "$PARAKEET_BIN" \
     --arg modelsDir "$MODELS_DIR" \
     --arg defaultModel "$WHISPER_MODEL" \
     --argjson instances "$INSTANCES" \
     --argjson maxModels "$MAXMODELS" \
     --argjson useGpu "$USE_GPU" \
-    '.Whisper.WhisperServerBinary = $bin | .Whisper.ModelsDir = $modelsDir | .Whisper.DefaultModel = $defaultModel | .Whisper.InstancesPerModel = $instances | .Whisper.MaxResidentModels = $maxModels | .Whisper.UseGpu = $useGpu' \
+    '.Whisper.WhisperServerBinary = $bin | .Whisper.ParakeetServerBinary = $parakeetBin | .Whisper.ModelsDir = $modelsDir | .Whisper.DefaultModel = $defaultModel | .Whisper.InstancesPerModel = $instances | .Whisper.MaxResidentModels = $maxModels | .Whisper.UseGpu = $useGpu' \
     "$CONFIG_NEW")
 printf '%s\n' "$UPDATED" > "$CONFIG_NEW"
 
