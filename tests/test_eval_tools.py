@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1] / 'eval'
 sys.path.insert(0, str(HERE))
 from eval_common import Calls, open_db, ungrounded, v2_request  # noqa: E402
 

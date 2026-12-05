@@ -2,7 +2,7 @@
 """Compare server configurations on the labeled evaluation sets.
 
 Usage:
-  python3 scripts/compare_configs.py DATABASE OUTDIR \\
+  python3 eval/compare_configs.py DATABASE OUTDIR \\
       --config baseline \\
       --config think Address__ContextThink=true \\
       --config 8b Address__Model=qwen3:8b Address__ContextModel=qwen3:8b \\
@@ -35,9 +35,9 @@ parser.add_argument('--config', nargs='+', action='append', required=True, metav
 parser.add_argument('--modes', nargs='+', choices=['v1', 'v2'], default=['v1', 'v2'])
 parser.add_argument('--include-drafts', action='store_true')
 parser.add_argument('--timeout', type=float, default=300, help='seconds per request (default 300)')
-parser.add_argument('--v1-cases', help='labels for v1 (default tests/transmission_support_cases.json)')
+parser.add_argument('--v1-cases', help='labels for v1 (default eval/cases/transmission_support_cases.json)')
 parser.add_argument('--transcripts', help='JSON {transmission id: text} replacing stored transcripts')
-parser.add_argument('--v2-cases', help='labels for v2 (default tests/transmission_sequence_cases.json)')
+parser.add_argument('--v2-cases', help='labels for v2 (default eval/cases/transmission_sequence_cases.json)')
 parser.add_argument('--ollama', default=os.environ.get('Address__OllamaUrl', 'http://127.0.0.1:11434'))
 args = parser.parse_args()
 
@@ -118,7 +118,7 @@ for name, overrides in configs:
                 sys.exit(f'{name}: server failed to start; see {log_path}')
             for mode in args.modes:
                 report = out / f'{name}-{mode}.json'
-                command = [sys.executable, str(ROOT / 'scripts/evaluate_transmissions.py'),
+                command = [sys.executable, str(ROOT / 'eval/evaluate_transmissions.py'),
                            '--timeout', str(args.timeout), args.database, url, str(report)]
                 if mode == 'v2':
                     command.insert(2, '--v2')

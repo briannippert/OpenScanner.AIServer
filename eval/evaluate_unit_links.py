@@ -2,8 +2,8 @@
 """Measure how follow-up links line up with field-unit radios, from an OpenScanner server's API.
 
 Usage:
-  python3 scripts/evaluate_unit_links.py https://pi5 [--days 7] [--save calls.json] [--insecure]
-  python3 scripts/evaluate_unit_links.py --load calls.json
+  python3 eval/evaluate_unit_links.py https://pi5 [--days 7] [--save calls.json] [--insecure]
+  python3 eval/evaluate_unit_links.py --load calls.json
 
 Reads /api/transmissions (paged) and /api/aliases, never writes. For each channel it reports the
 radios that act as dispatch consoles over the whole sample (heard alongside many different

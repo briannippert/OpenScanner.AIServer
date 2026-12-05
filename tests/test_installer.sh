@@ -23,7 +23,8 @@ if [ "${CI:-}" != "true" ] && [ "${1:-}" != "--force" ]; then
     exit 1
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The installer scripts under test live in scripts/, beside this tests/ directory.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)
 HOME_DIR=/opt/openscanner-ai
 UNIT_FILE=/etc/systemd/system/openscanner-ai.service
 PORT=8090

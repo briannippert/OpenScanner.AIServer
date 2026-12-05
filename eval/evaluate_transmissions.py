@@ -2,10 +2,10 @@
 """Evaluate a labeled sample from a support DB, without modifying the DB.
 
 Usage:
-  python3 scripts/evaluate_transmissions.py DATABASE BASE_URL REPORT.json
-      Single transmissions through /transmission (tests/transmission_support_cases.json).
-  python3 scripts/evaluate_transmissions.py --v2 DATABASE BASE_URL REPORT.json
-      Call sequences through /v2/transmission (tests/transmission_sequence_cases.json).
+  python3 eval/evaluate_transmissions.py DATABASE BASE_URL REPORT.json
+      Single transmissions through /transmission (eval/cases/transmission_support_cases.json).
+  python3 eval/evaluate_transmissions.py --v2 DATABASE BASE_URL REPORT.json
+      Call sequences through /v2/transmission (eval/cases/transmission_sequence_cases.json).
 
 The report contains transmission text; keep it local to the support investigation.
 Labels are manually reviewed expectations, not database ground truth.
@@ -28,7 +28,7 @@ parser.add_argument('database')
 parser.add_argument('base')
 parser.add_argument('report')
 parser.add_argument('--v2', action='store_true', help='evaluate call sequences through /v2/transmission')
-parser.add_argument('--cases', help='labels file (default: the tests/ file for the chosen mode)')
+parser.add_argument('--cases', help='labels file (default: the eval/cases/ file for the chosen mode)')
 parser.add_argument('--include-drafts', action='store_true', help='also score cases not yet marked reviewed')
 parser.add_argument('--transcripts', help='JSON {transmission id: text} replacing stored transcripts')
 parser.add_argument('--timeout', type=float, default=300, help='seconds per request (default 300)')
@@ -80,7 +80,7 @@ def summarize(results, metrics):
 
 
 def load_cases(default_name):
-    path = Path(args.cases) if args.cases else ROOT / 'tests' / default_name
+    path = Path(args.cases) if args.cases else ROOT / 'eval' / 'cases' / default_name
     cases = json.loads(path.read_text())
     if args.v2 and not args.include_drafts:
         drafts = sum(1 for c in cases if not c.get('reviewed'))
@@ -88,7 +88,7 @@ def load_cases(default_name):
         if drafts:
             print(f'Skipping {drafts} unreviewed case(s); pass --include-drafts to score them.')
     if not cases:
-        sys.exit(f'No cases to evaluate in {path}. Build them with scripts/build_sequence_cases.py.')
+        sys.exit(f'No cases to evaluate in {path}. Build them with eval/build_sequence_cases.py.')
     return cases
 
 
