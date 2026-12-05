@@ -67,3 +67,7 @@ jobs:
       - name: Ollama setup and installer tests
         run: python3 scripts/test_ollama_setup.py
         timeout-minutes: 5
+
+      - name: Settings web UI and Parakeet routing tests
+        run: python3 scripts/test_admin.py
+        timeout-minutes: 5

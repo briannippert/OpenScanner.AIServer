@@ -4,13 +4,16 @@ using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Primitives;
 
 namespace OpenScanner.AIServer.Services;
 
 /// <summary>
 /// Manages a set of long-lived <c>whisper-server</c> child processes so models stay
 /// resident in memory between requests (no per-clip reload) and multiple clips can be
-/// transcribed concurrently.
+/// transcribed concurrently. NVIDIA Parakeet models (ids starting <c>parakeet-</c>) run the
+/// same way in <c>parakeet-server</c> (native/parakeet-server), which speaks the same
+/// /health and /inference interface.
 ///
 /// whisper-server serializes all inference behind a single mutex, so one process == one
 /// model, one-at-a-time. To get concurrency and multi-model support we run a small pool
@@ -28,6 +31,9 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     private readonly SemaphoreSlim _evictLock = new(1, 1);
     private readonly Lazy<HardwareInfo> _hardwareInfo;
     private readonly CancellationTokenSource _stopping = new();
+    private readonly SemaphoreSlim _reconfigureLock = new(1, 1);
+    private string _processSettings;
+    private IDisposable? _configWatch;
     private volatile bool _disposed;
 
     public WhisperServerPool(ILogger<WhisperServerPool> logger, IHttpClientFactory httpClientFactory, IConfiguration config)
@@ -36,12 +42,70 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
         _httpClientFactory = httpClientFactory;
         _config = config;
         _hardwareInfo = new Lazy<HardwareInfo>(DetectHardware);
+        _processSettings = ProcessSettings();
+    }
+
+    // ---- Live reconfiguration -----------------------------------------------
+
+    /// <summary>The settings a running process was started with; a change means restarting them.</summary>
+    private string ProcessSettings() => string.Join("|", DefaultModel, ModelsDir, WhisperServerBinary,
+        ParakeetServerBinary, UseGpu, Threads, InstancesPerModel, MaxResidentModels);
+
+    private void OnConfigurationChanged()
+    {
+        var current = ProcessSettings();
+        if (Interlocked.Exchange(ref _processSettings, current) == current || _disposed) return;
+        _ = Task.Run(async () =>
+        {
+            try { await RestartAllAsync(); }
+            catch (Exception ex) when (!_disposed) { _logger.LogError(ex, "Restarting transcription models after a settings change failed"); }
+        });
+    }
+
+    /// <summary>
+    /// Unloads every model once its in-flight requests finish, then loads the default with the
+    /// new settings. Requests arriving meanwhile start fresh processes with the new settings.
+    /// </summary>
+    private async Task RestartAllAsync()
+    {
+        await _reconfigureLock.WaitAsync(_stopping.Token);
+        try
+        {
+            _logger.LogInformation("Transcription settings changed; restarting loaded models");
+            foreach (var pool in _pools.Values.ToArray())
+            {
+                // Wait for in-flight requests (bounded by the inference timeout) before stopping it.
+                var deadline = Environment.TickCount64 + InferenceTimeoutMs + 5000;
+                bool marked;
+                while (!(marked = pool.TryMarkEvicted()))
+                {
+                    // Already evicted elsewhere, or stuck busy: leave it to that path / LRU eviction.
+                    if (pool.Evicted || Environment.TickCount64 > deadline) break;
+                    await Task.Delay(200, _stopping.Token);
+                }
+                if (!marked) continue;
+                _pools.TryRemove(new KeyValuePair<string, ModelPool>(pool.Model, pool));
+                await KillPoolAsync(pool);
+            }
+            if (File.Exists(BinaryFor(DefaultModel)) && DefaultModelExists)
+            {
+                var instance = await AcquireAsync(DefaultModel, _stopping.Token);
+                await ReleaseAsync(instance);
+            }
+        }
+        finally
+        {
+            _reconfigureLock.Release();
+        }
     }
 
     // ---- Config accessors -------------------------------------------------
 
     public string ModelsDir => _config["Whisper:ModelsDir"] ?? "/usr/local/share/whisper/models";
     public string WhisperServerBinary => _config["Whisper:WhisperServerBinary"] ?? "/usr/local/bin/whisper-server";
+    /// <summary>Defaults to parakeet-server beside whisper-server, where build_whisper.sh puts it.</summary>
+    public string ParakeetServerBinary => _config["Whisper:ParakeetServerBinary"] is { Length: > 0 } path ? path
+        : Path.Combine(Path.GetDirectoryName(WhisperServerBinary) ?? ".", "parakeet-server");
     public string DefaultModel => _config["Whisper:DefaultModel"] ?? "small.en";
     public string DefaultPrompt => _config["Whisper:DefaultPrompt"] ?? "";
     private int BasePort => _config.GetValue<int?>("Whisper:BasePort") ?? 8100;
@@ -67,11 +131,18 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
 
     public string ModelPath(string model) => Path.Combine(ModelsDir, $"ggml-{model}.bin");
 
+    /// <summary>"parakeet" for NVIDIA Parakeet models (ids like parakeet-tdt-0.6b-v3-q8_0), else "whisper".</summary>
+    public static string EngineFor(string model) =>
+        model.StartsWith("parakeet-", StringComparison.OrdinalIgnoreCase) ? "parakeet" : "whisper";
+
+    public string BinaryFor(string model) => EngineFor(model) == "parakeet" ? ParakeetServerBinary : WhisperServerBinary;
+
     public bool BinaryExists => File.Exists(WhisperServerBinary);
+    public bool ParakeetBinaryExists => File.Exists(ParakeetServerBinary);
     public bool DefaultModelExists => File.Exists(ModelPath(DefaultModel));
 
-    /// <summary>Ready once the binary and the default model file are present.</summary>
-    public bool IsReady() => BinaryExists && DefaultModelExists;
+    /// <summary>Ready once the default model file and the server binary that runs it are present.</summary>
+    public bool IsReady() => File.Exists(BinaryFor(DefaultModel)) && DefaultModelExists;
 
     /// <summary>Enumerate installed ggml models (filenames like <c>ggml-small.en.bin</c>).</summary>
     public IReadOnlyList<string> GetAvailableModels()
@@ -84,6 +155,8 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
                 .Select(n => n.StartsWith("ggml-", StringComparison.OrdinalIgnoreCase) ? n.Substring(5) : n)
                 // whisper-server can't serve the tiny "for-tests-*" fixtures.
                 .Where(id => !id.StartsWith("for-tests", StringComparison.OrdinalIgnoreCase))
+                // Hide models this machine has no server for (e.g. Parakeet before a rebuild).
+                .Where(id => File.Exists(BinaryFor(id)))
                 .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
@@ -100,11 +173,12 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        _configWatch = ChangeToken.OnChange(_config.GetReloadToken, OnConfigurationChanged);
         if (!BinaryExists)
-        {
-            _logger.LogError("whisper-server binary not found at {Path}; transcription will fail until configured.", WhisperServerBinary);
-            return;
-        }
+            _logger.LogError("whisper-server binary not found at {Path}; Whisper models will fail until configured.", WhisperServerBinary);
+        if (!ParakeetBinaryExists)
+            _logger.LogWarning("parakeet-server binary not found at {Path}; Parakeet models are unavailable until it is installed.", ParakeetServerBinary);
+        if (!File.Exists(BinaryFor(DefaultModel))) return;
         // Pre-warm the default model so the first transmission isn't blocked on a cold load.
         if (DefaultModelExists)
         {
@@ -142,6 +216,9 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
             throw new WhisperModelException($"Invalid model name '{SafeForLog(modelName)}'.");
         if (!File.Exists(ModelPath(modelName)))
             throw new WhisperModelException($"Model '{modelName}' is not installed.");
+        var parakeet = EngineFor(modelName) == "parakeet";
+        if (!File.Exists(BinaryFor(modelName)))
+            throw new WhisperModelException($"Model '{modelName}' needs {(parakeet ? "parakeet-server" : "whisper-server")}, which is not installed.");
 
         var instance = await AcquireAsync(modelName, ct);
         try
@@ -151,13 +228,17 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
             var fileContent = new StreamContent(fs);
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
             content.Add(fileContent, "file", Path.GetFileName(wavPath));
-            content.Add(new StringContent("json"), "response_format");
-            content.Add(new StringContent("en"), "language");
-            content.Add(new StringContent("true"), "no_timestamps");
-            content.Add(new StringContent("0.0"), "temperature");
-            var effectivePrompt = string.IsNullOrEmpty(prompt) ? DefaultPrompt : prompt;
-            if (!string.IsNullOrEmpty(effectivePrompt))
-                content.Add(new StringContent(effectivePrompt), "prompt");
+            // Parakeet takes no prompt or decoding options: send only the audio.
+            if (!parakeet)
+            {
+                content.Add(new StringContent("json"), "response_format");
+                content.Add(new StringContent("en"), "language");
+                content.Add(new StringContent("true"), "no_timestamps");
+                content.Add(new StringContent("0.0"), "temperature");
+                var effectivePrompt = string.IsNullOrEmpty(prompt) ? DefaultPrompt : prompt;
+                if (!string.IsNullOrEmpty(effectivePrompt))
+                    content.Add(new StringContent(effectivePrompt), "prompt");
+            }
 
             var client = _httpClientFactory.CreateClient("whisper");
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -264,9 +345,11 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     {
         await Task.Yield(); // never run the start inline under pool.Sync
         var modelPath = ModelPath(pool.Model);
+        var binary = BinaryFor(pool.Model);
         var missing = InstancesPerModel - pool.Instances.Length;
-        _logger.LogInformation("Starting {Count} whisper-server instance(s) for model '{Model}' ({ModelPath})",
-            missing, pool.Model, modelPath);
+        var serverName = Path.GetFileName(binary);
+        _logger.LogInformation("Starting {Count} {Server} instance(s) for model '{Model}' ({ModelPath})",
+            missing, serverName, pool.Model, modelPath);
 
         // Free GPU memory for this model before launching it. Evicting only after the new
         // model is ready needs memory for both at once, which a small card doesn't have.
@@ -278,7 +361,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
             for (int i = 0; i < missing; i++)
             {
                 var port = AllocatePort();
-                var psi = new ProcessStartInfo(WhisperServerBinary)
+                var psi = new ProcessStartInfo(binary)
                 {
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -300,7 +383,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
                 {
                     FreePort(port);
                     throw new InvalidOperationException(
-                        $"Failed to launch whisper-server binary '{WhisperServerBinary}': {ex.Message}", ex);
+                        $"Failed to launch server binary '{binary}': {ex.Message}", ex);
                 }
 
                 var instance = new WhisperInstance(proc, port, pool);
@@ -313,7 +396,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
                 started.Add(instance);
 
                 await WaitForHealthAsync(instance, ct);
-                _logger.LogInformation("whisper-server '{Model}' ready on port {Port} (pid {Pid})", pool.Model, port, proc.Id);
+                _logger.LogInformation("{Server} '{Model}' ready on port {Port} (pid {Pid})", serverName, pool.Model, port, proc.Id);
             }
         }
         catch
@@ -544,6 +627,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _configWatch?.Dispose();
         _stopping.Cancel();
         foreach (var pool in _pools.Values) KillPool(pool);
         _pools.Clear();

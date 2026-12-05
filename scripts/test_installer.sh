@@ -74,6 +74,11 @@ VERSION=$(echo "$HEALTH" | jq -r '.version // empty')
 log_success "Service is active and reports version $VERSION."
 
 test -x "$HOME_DIR/app/whisper/bin/whisper-server" || fail "whisper-server is missing from the install."
+test -x "$HOME_DIR/app/whisper/bin/parakeet-server" || fail "parakeet-server is missing from the install."
+[ "$(jq -r '.Whisper.ParakeetServerBinary' "$HOME_DIR/config/appsettings.json")" = "$HOME_DIR/app/whisper/bin/parakeet-server" ] ||
+    fail "The installer did not record the parakeet-server path."
+[ "$(echo "$HEALTH" | jq -r '.parakeetBinaryFound')" = "true" ] || fail "Server cannot find parakeet-server: $HEALTH"
+curl -fsS "http://localhost:$PORT/admin/" | grep -q "OpenScanner AI Server" || fail "The settings UI is not served at /admin/."
 test -f "$HOME_DIR/whisper/models/ggml-tiny.en.bin" || fail "The model was not stored outside the app directory."
 test -f "$HOME_DIR/config/appsettings.json" || fail "Settings were not stored outside the app directory."
 [ "$(stat -c %U "$HOME_DIR/config/appsettings.json")" = "$(id -un)" ] || fail "Install files are not owned by the service user."

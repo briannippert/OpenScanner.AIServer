@@ -228,7 +228,8 @@ setup_ollama "$2" "$3" "$4" "$5"
             'Geocoding': {'DefaultCity': 'Salem', 'DefaultState': 'NH', 'TimeoutSeconds': 30},
             'Address': {'OllamaUrl': self.origin+'/', 'Model': 'qwen3:4b', 'ReservedVramMb': 3500},
             'Whisper': {'DefaultModel': 'small.en', 'BasePort': 8100}}))
-        for stub in ['server/OpenScanner.AIServer', 'whisper/bin/whisper-server', 'whisper/bin/whisper-cli']:
+        for stub in ['server/OpenScanner.AIServer', 'whisper/bin/whisper-server', 'whisper/bin/whisper-cli',
+                     'whisper/bin/parakeet-server', 'whisper/bin/parakeet-cli', 'whisper/bin/parakeet-quantize']:
             (app/stub).write_text('#!/bin/sh\nexit 0\n'); (app/stub).chmod(0o755)
         (app/'whisper/VERSION').write_text('v0\n'); (app/'whisper/BACKEND').write_text('cpu\n')
         (app/'whisper/REQUIRES').write_text('\n')
@@ -274,6 +275,7 @@ setup_ollama "$2" "$3" "$4" "$5"
         self.assertEqual(result.returncode, 0, result.stdout)
         config = json.loads(self.local_config.read_text())
         self.assertEqual(config['Whisper']['WhisperServerBinary'], str(self.home/'app/whisper/bin/whisper-server'))
+        self.assertEqual(config['Whisper']['ParakeetServerBinary'], str(self.home/'app/whisper/bin/parakeet-server'))
         self.assertEqual(config['Whisper']['ModelsDir'], str(self.home/'whisper/models'))
         self.assertEqual(config['Whisper']['DefaultModel'], 'small.en')
         self.assertIs(config['Whisper']['UseGpu'], False)

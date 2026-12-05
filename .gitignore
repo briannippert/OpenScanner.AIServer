@@ -34,3 +34,7 @@ Thumbs.db
 dist/
 whisper.cpp/
 data/
+
+# Settings written by the admin UI when running from a checkout
+appsettings.Local.json
+appsettings.Local.json.prev

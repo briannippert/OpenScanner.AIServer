@@ -13,10 +13,24 @@ if (!string.IsNullOrWhiteSpace(installHome))
 {
     builder.Configuration
         .AddJsonFile(Path.Combine(Path.GetFullPath(installHome), "config", "appsettings.json"),
-            optional: true, reloadOnChange: false)
+            optional: true, reloadOnChange: true)
         .AddEnvironmentVariables()
         .AddCommandLine(args);
 }
+else
+{
+    // Without an install, the admin UI writes to appsettings.Local.json (git-ignored).
+    builder.Configuration
+        .AddJsonFile(Path.Combine(builder.Environment.ContentRootPath, SettingsStore.LocalFileName),
+            optional: true, reloadOnChange: true)
+        .AddEnvironmentVariables()
+        .AddCommandLine(args);
+}
+
+// Recent log entries for the admin UI's log view.
+var logBuffer = new LogBuffer();
+builder.Services.AddSingleton(logBuffer);
+builder.Logging.AddProvider(new LogBufferProvider(logBuffer));
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -57,6 +71,14 @@ builder.Services.AddSingleton<StreetGeocoder>();
 builder.Services.AddHttpClient("whisper").RemoveAllLoggers();
 builder.Services.AddSingleton<WhisperServerPool>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WhisperServerPool>());
+// Admin UI: settings, model downloads and Ollama pulls.
+builder.Services.AddSingleton<SettingsStore>();
+builder.Services.AddSingleton<ModelManager>();
+builder.Services.AddHttpClient("downloads", client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenScanner.AIServer/1.0");
+}).RemoveAllLoggers();
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
@@ -67,6 +89,8 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("v1/swagger.json", "OpenScanner API v1"));
@@ -81,6 +105,7 @@ app.MapGet("/health", (WhisperServerPool pool, Gazetteer gazetteer) =>
         version = ThisAssembly.AssemblyInformationalVersion,
         defaultModel = pool.DefaultModel,
         binaryFound = pool.BinaryExists,
+        parakeetBinaryFound = pool.ParakeetBinaryExists,
         defaultModelFound = pool.DefaultModelExists,
         loadedModels = pool.LoadedModels(),
         acceleration = hw.AccelerationMode,
@@ -97,12 +122,12 @@ app.MapGet("/health", (WhisperServerPool pool, Gazetteer gazetteer) =>
 app.MapGet("/models", (WhisperServerPool pool) =>
 {
     var models = pool.GetAvailableModels()
-        .Select(id => new { id, label = id })
+        .Select(id => new { id, label = id, engine = WhisperServerPool.EngineFor(id) })
         .ToList();
     return Results.Ok(new { models });
 })
 .WithName("GetModels").WithTags("Server")
-.WithSummary("List installed Whisper models")
+.WithSummary("List installed transcription models (Whisper and Parakeet)")
 .Produces<ModelsResponse>();
 
 app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, TransmissionAnalyzer analyzer, AddressExtractor extractor, ILogger<Program> logger) =>
@@ -390,5 +415,7 @@ app.MapPost("/geocode", async (GeocodeRequest request, GeocodeResolver resolver,
 .WithDescription("Sends the address to the US Census geocoder. Include a house number, street, and city/state or ZIP. Returns all candidate matches and uses the local LLM to select among multiple matches using optional context (up to 2,000 characters). Selection may remain null. Coordinates are estimates, not verified building locations. Intersections are not supported by this provider.")
 .Produces<GeocodeResponse>()
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
+
+app.MapAdmin();
 
 app.Run();
