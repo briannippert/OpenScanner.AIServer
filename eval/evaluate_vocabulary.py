@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure whether channel vocabulary in the Whisper prompt improves transcripts.
 
-Usage: python3 scripts/evaluate_vocabulary.py DATABASE AUDIO_DIR BASE_URL CASES.json REPORT.json
+Usage: python3 eval/evaluate_vocabulary.py DATABASE AUDIO_DIR BASE_URL CASES.json REPORT.json
            [--split 2026-11-15] [--streets 25] [--gazetteer DIR]
 
 CASES.json lists calls whose stored insight was geocoded to a numbered address:

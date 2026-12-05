@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/**'
+      - 'tests/test_installer.sh'
       - 'Program.cs'
       - 'appsettings.json'
       - 'OpenScanner.AIServer.csproj'
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/**'
+      - 'tests/test_installer.sh'
       - 'Program.cs'
       - 'appsettings.json'
       - 'OpenScanner.AIServer.csproj'
@@ -45,4 +47,4 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Run installer test
-        run: ./scripts/test_installer.sh
+        run: ./tests/test_installer.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check real model dispatch extraction against a running server (not mock Ollama).
 
-Usage: python3 scripts/test_address_dispatch_live.py [http://127.0.0.1:8099]
+Usage: python3 tests/live/address_dispatch.py [http://127.0.0.1:8099]
 Requires the configured Ollama model. Requests also exercise automatic geocoding.
 """
 import json

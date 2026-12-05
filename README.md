@@ -608,7 +608,7 @@ What the server enforces rather than trusting the model:
 - Each timeline entry is checked against its own transmission only. A unit is kept only when that call names it or is spoken by it.
 - `status` is the latest `incidentStatus` supplied, never the model's guess. `units` are the timeline units and the callers' aliases, without Dispatch.
 
-On 22 incidents (61 calls) built from the reviewed sequence labels, `qwen3:4b` took a median of 4.8 s. `callType` matched the labels for 18 of 22 incidents. On the first attempt, summaries routinely added outcomes no transmission stated ("the incident was resolved with the child safe", "a false alarm", "the patient was stabilized"). Those sentences are now dropped, at about one sentence per incident, so summaries are shorter but stated. Errors that remain come from the transcripts ("Plane 93" for Route 93) or from the model, such as a walk-in medical at the station headlined as a fire alarm. `scripts/evaluate_incidents.py` reproduces the measurement from a support package and its sequence labels.
+On 22 incidents (61 calls) built from the reviewed sequence labels, `qwen3:4b` took a median of 4.8 s. `callType` matched the labels for 18 of 22 incidents. On the first attempt, summaries routinely added outcomes no transmission stated ("the incident was resolved with the child safe", "a false alarm", "the patient was stabilized"). Those sentences are now dropped, at about one sentence per incident, so summaries are shorter but stated. Errors that remain come from the transcripts ("Plane 93" for Route 93) or from the model, such as a walk-in medical at the station headlined as a fire alarm. `eval/evaluate_incidents.py` reproduces the measurement from a support package and its sequence labels.
 
 ### POST /address
 
@@ -832,21 +832,28 @@ If you change the CUDA toolkit after the initial setup, rerun the installer with
 
 ## Development and testing
 
+| Folder | Contents |
+|---|---|
+| `scripts/` | Install, update, uninstall, and release build scripts. Releases ship these, so their paths are fixed. |
+| `tests/` | Offline tests against mock services; CI runs them. |
+| `tests/live/` | Checks against a running server with the real model and geocoders. |
+| `eval/` | Tools that score the server against labeled real calls; `eval/cases/` holds the labels. |
+
 ### Offline checks
 
 These need only .NET, Python 3, and loopback sockets. They run against mock Whisper, Ollama, and geocoding services, so they do not download a model, need a GPU, or touch real services, `/etc`, or packages. GitHub Actions runs the same checks on every pull request and on pushes to `main` ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ```bash
 dotnet build
-for f in scripts/*.sh; do bash -n "$f"; done
-python3 scripts/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
-python3 scripts/test_model_switch.py        # switching Whisper models evicts the old one before loading
-python3 scripts/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
-python3 scripts/test_correction.py          # transcript correction: known fixes, LLM guards, failures
-python3 scripts/test_street_fallback.py     # building, street-repair and street-center fallbacks
-python3 scripts/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
-python3 scripts/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
-python3 scripts/test_eval_tools.py          # evaluation scripts: case builder, v2 requests, scoring, grounding
+for f in scripts/*.sh tests/*.sh; do bash -n "$f"; done
+python3 tests/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
+python3 tests/test_model_switch.py        # switching Whisper models evicts the old one before loading
+python3 tests/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
+python3 tests/test_correction.py          # transcript correction: known fixes, LLM guards, failures
+python3 tests/test_street_fallback.py     # building, street-repair and street-center fallbacks
+python3 tests/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
+python3 tests/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
+python3 tests/test_eval_tools.py          # evaluation scripts: case builder, v2 requests, scoring, grounding
 ```
 
 `test_street_fallback.py --centers-only` runs just the street-center checks.
@@ -865,7 +872,7 @@ scripts/package_release.sh linux-x64 dist --whisper-dir /tmp/whisper
 scripts/install.sh --tarball dist/openscanner-ai-linux-x64.tar.gz
 ```
 
-`scripts/test_installer.sh` runs the real install, update, rollback, uninstall, and migration cycle against a tarball built from the checkout. It installs system-wide and replaces any existing install, so it only runs on CI ([.github/workflows/installer-test.yml](.github/workflows/installer-test.yml)) or with `--force` on a throwaway machine.
+`tests/test_installer.sh` runs the real install, update, rollback, uninstall, and migration cycle against a tarball built from the checkout. It installs system-wide and replaces any existing install, so it only runs on CI ([.github/workflows/installer-test.yml](.github/workflows/installer-test.yml)) or with `--force` on a throwaway machine.
 
 ### Live checks
 
@@ -873,34 +880,34 @@ These run real transmissions against a running server with the real Ollama model
 
 | Script | Checks |
 |---|---|
-| `test_transmission_live.py` | Chatter filtering, traffic-stop parsing, fire dispatch, location-free medical calls |
-| `test_transmission_v2_live.py` | `/v2/transmission`: follow-ups inheriting a dispatched call, chatter with history, spoken locations winning, unrelated history left unlinked |
-| `test_address_dispatch_live.py` | Dispatch address extraction with automatic geocoding |
-| `test_channel_types_live.py` | Police and fire call-type allowlists and source-channel precedence |
-| `test_dispatch_identifier_live.py` | "Fire alarm" as a dispatch identifier versus actual alarm, fire, and medical calls |
-| `test_traffic_stop_shorthand_live.py` | Police shorthand traffic stops (business, registration state, plate) |
-| `test_partial_address_live.py` | Addresses with no spoken street type, and crash notifications |
-| `test_graymoor_live.py` | Correction of a misheard street name |
-| `test_shepherd_live.py` | Street-spelling repair using cross streets |
-| `test_artisan_live.py` | OSM building match when Census has no address |
-| `test_street_center_live.py` | Approximate pin for a street with no house number |
+| `tests/live/transmission.py` | Chatter filtering, traffic-stop parsing, fire dispatch, location-free medical calls |
+| `tests/live/transmission_v2.py` | `/v2/transmission`: follow-ups inheriting a dispatched call, chatter with history, spoken locations winning, unrelated history left unlinked |
+| `tests/live/address_dispatch.py` | Dispatch address extraction with automatic geocoding |
+| `tests/live/channel_types.py` | Police and fire call-type allowlists and source-channel precedence |
+| `tests/live/dispatch_identifier.py` | "Fire alarm" as a dispatch identifier versus actual alarm, fire, and medical calls |
+| `tests/live/traffic_stop_shorthand.py` | Police shorthand traffic stops (business, registration state, plate) |
+| `tests/live/partial_address.py` | Addresses with no spoken street type, and crash notifications |
+| `tests/live/graymoor.py` | Correction of a misheard street name |
+| `tests/live/shepherd.py` | Street-spelling repair using cross streets |
+| `tests/live/artisan.py` | OSM building match when Census has no address |
+| `tests/live/street_center.py` | Approximate pin for a street with no house number |
 
 ```bash
-python3 scripts/test_transmission_live.py http://127.0.0.1:8090
+python3 tests/live/transmission.py http://127.0.0.1:8090
 ```
 
 ### Evaluating against real transmissions
 
-`scripts/evaluate_transmissions.py` scores the server against manually labeled calls from an OpenScanner support package. Extract `openscanner_backup.db` from the package first. The database is opened read-only. Reports include the original transcripts, so keep them with the support investigation.
+`eval/evaluate_transmissions.py` scores the server against manually labeled calls from an OpenScanner support package. Extract `openscanner_backup.db` from the package first. The database is opened read-only. Reports include the original transcripts, so keep them with the support investigation.
 
 **Single calls (`/transmission`)**
 
 ```bash
-python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
+python3 eval/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
   http://127.0.0.1:8090 /tmp/transmission-evaluation.json
 ```
 
-- `tests/transmission_support_cases.json` holds transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
+- `eval/cases/transmission_support_cases.json` holds transmission IDs and human expectations (22 development and 8 held-out examples), so the matching support snapshot is required.
 - Results with `qwen3:4b` on the 28 November 2026 support package. These are small samples, not production accuracy:
 
   | Set | Before the Phase 2 fixes | After |
@@ -923,28 +930,28 @@ python3 scripts/evaluate_transmissions.py /tmp/openscanner-transmissions.db \
 
 ```bash
 # 1. Propose sequences: each is a call plus the earlier calls on its channel within 15 minutes.
-python3 scripts/build_sequence_cases.py /tmp/openscanner-transmissions.db /tmp/sequence-draft.json
+python3 eval/build_sequence_cases.py /tmp/openscanner-transmissions.db /tmp/sequence-draft.json
 # 2. Review /tmp/sequence-draft.json against /tmp/sequence-draft.review.md, fix labels, set "reviewed": true.
 # 3. Score them.
-python3 scripts/evaluate_transmissions.py --v2 --cases /tmp/sequence-draft.json \
+python3 eval/evaluate_transmissions.py --v2 --cases /tmp/sequence-draft.json \
   /tmp/openscanner-transmissions.db http://127.0.0.1:8090 /tmp/sequence-evaluation.json
 ```
 
 - The builder samples follow-ups, new incidents on a busy channel, chatter after an incident, and calls with no location, in a stable order, and holds out at most a quarter of them (default 55 cases, 15 held out). Labels are pre-filled from the insights OpenScanner already stored, which are model output: review every one.
-- The `.review.md` file holds transcripts and must not be committed. The labels JSON holds no transcripts, but its location and summary labels name the addresses of real calls, so keep it with the support package rather than in a public repository. `tests/transmission_sequence_cases.json` is the default only for private forks.
+- The `.review.md` file holds transcripts and must not be committed. The labels JSON holds no transcripts, but its location and summary labels name the addresses of real calls, so keep it with the support package rather than in a public repository. `eval/cases/transmission_sequence_cases.json` is the default only for private forks.
 - A label can be one value, a list of accepted values, or `"any"` to skip that check. For `callType`, `null` means routine chatter, and a list containing `null` accepts either chatter or one of the listed types. A `null` location field must come back null. Each case can carry a `note` explaining the label.
 - Requests are built the way OpenScanner is expected to build them: radio and talkgroup aliases from the `aliases` table, and the stored `callType` and `summary` of each history call. Older databases without `speakerChain`, insights or aliases still work.
 - Scores are reported per split for: chatter vs. substantive, `callType`, `relatedCallId`, `locationSource`, location fields, summary grounding, required and forbidden summary words (`summaryMustMention`, `summaryMustNotMention`), response shape, and p50/p95 latency. Unreviewed cases are skipped unless `--include-drafts` is passed.
 - **Grounding** is a heuristic check that every number and proper-noun-like word in a summary appears in the current call, the related call, or a radio alias. It catches invented house numbers, units and names, not paraphrase errors.
-- `tests/transmission_sequence_cases.json` stays empty in this repository for the reason above.
+- `eval/cases/transmission_sequence_cases.json` stays empty in this repository for the reason above.
 
 **Comparing configurations**
 
-`scripts/compare_configs.py` runs the evaluations once per configuration, each on its own server started from `bin/Debug` with Whisper disabled, and prints one table: pass counts per split, each metric, and p50/p95 latency. Models loaded in Ollama are unloaded before each configuration so timings are comparable. A model that is not installed is reported instead of being downloaded.
+`eval/compare_configs.py` runs the evaluations once per configuration, each on its own server started from `bin/Debug` with Whisper disabled, and prints one table: pass counts per split, each metric, and p50/p95 latency. Models loaded in Ollama are unloaded before each configuration so timings are comparable. A model that is not installed is reported instead of being downloaded.
 
 ```bash
 dotnet build
-python3 scripts/compare_configs.py /tmp/openscanner-transmissions.db /tmp/compare \
+python3 eval/compare_configs.py /tmp/openscanner-transmissions.db /tmp/compare \
   --config baseline \
   --config think Address__ContextThink=true Address__TimeoutSeconds=600 \
   --config 8b Address__Model=qwen3:8b Address__ContextModel=qwen3:8b
@@ -954,10 +961,10 @@ Latency depends on whether the model fits in GPU memory next to Whisper. See [GP
 
 **Whisper vocabulary**
 
-`scripts/evaluate_vocabulary.py` measures whether putting a channel's own names in the Whisper prompt improves transcripts. There are no human transcripts, so it uses calls the geocoder matched to a numbered address and counts a transcript correct when it contains that street's name. Each channel's vocabulary (its named radio aliases and the 25 streets most often geocoded on it) is built only from calls before `--split`, and every test call must be later, so no call can put its own street in its prompt.
+`eval/evaluate_vocabulary.py` measures whether putting a channel's own names in the Whisper prompt improves transcripts. There are no human transcripts, so it uses calls the geocoder matched to a numbered address and counts a transcript correct when it contains that street's name. Each channel's vocabulary (its named radio aliases and the 25 streets most often geocoded on it) is built only from calls before `--split`, and every test call must be later, so no call can put its own street in its prompt.
 
 ```bash
-python3 scripts/evaluate_vocabulary.py /tmp/openscanner-transmissions.db /path/to/recordings \
+python3 eval/evaluate_vocabulary.py /tmp/openscanner-transmissions.db /path/to/recordings \
   http://127.0.0.1:8090 /tmp/street_cases.json /tmp/vocabulary.json --gazetteer data/gazetteer
 ```
 

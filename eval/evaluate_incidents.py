@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Evaluate /v2/incident/summary on incidents taken from reviewed sequence labels.
 
-Usage: python3 scripts/evaluate_incidents.py DATABASE BASE_URL REPORT.json --sequences LABELS.json
+Usage: python3 eval/evaluate_incidents.py DATABASE BASE_URL REPORT.json --sequences LABELS.json
            [--transcripts TEXTS.json]
 
 An incident is a labeled follow-up plus the history calls its relatedCallId label names;

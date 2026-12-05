@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Propose /v2/transmission evaluation sequences from an OpenScanner support DB.
 
-Usage: python3 scripts/build_sequence_cases.py DATABASE DRAFT.json [--count 55] [--holdout 15]
+Usage: python3 eval/build_sequence_cases.py DATABASE DRAFT.json [--count 55] [--holdout 15]
 
 Writes two files and never modifies the DB:
   DRAFT.json         labels pre-filled from the stored insights, every case "reviewed": false.
@@ -10,7 +10,7 @@ Writes two files and never modifies the DB:
                      text, so keep it with the support investigation and do not commit it.
 
 Review each case against the transcripts, correct the labels, set "reviewed": true, and
-append the reviewed cases to tests/transmission_sequence_cases.json.
+append the reviewed cases to eval/cases/transmission_sequence_cases.json.
 """
 import argparse
 import hashlib

@@ -42,36 +42,36 @@ jobs:
         run: dotnet build --no-restore --configuration Debug -p:WarningsAsErrors=nullable
 
       - name: Check shell script syntax
-        run: for f in scripts/*.sh; do bash -n "$f"; done
+        run: for f in scripts/*.sh tests/*.sh; do bash -n "$f"; done
 
       - name: Endpoint, transcription and geocoding tests
-        run: python3 scripts/test_address_endpoint.py
+        run: python3 tests/test_address_endpoint.py
         timeout-minutes: 10
 
       - name: Whisper model switching tests
-        run: python3 scripts/test_model_switch.py
+        run: python3 tests/test_model_switch.py
         timeout-minutes: 5
 
       - name: Street fallback tests
-        run: python3 scripts/test_street_fallback.py
+        run: python3 tests/test_street_fallback.py
         timeout-minutes: 10
 
       - name: Street and business gazetteer tests
-        run: python3 scripts/test_gazetteer.py
+        run: python3 tests/test_gazetteer.py
         timeout-minutes: 10
 
       - name: Evaluation tooling tests
-        run: python3 scripts/test_eval_tools.py
+        run: python3 tests/test_eval_tools.py
         timeout-minutes: 5
 
       - name: Ollama setup and installer tests
-        run: python3 scripts/test_ollama_setup.py
+        run: python3 tests/test_ollama_setup.py
         timeout-minutes: 5
 
       - name: Settings web UI and Parakeet routing tests
-        run: python3 scripts/test_admin.py
+        run: python3 tests/test_admin.py
         timeout-minutes: 5
 
       - name: Transcript correction tests
-        run: python3 scripts/test_correction.py
+        run: python3 tests/test_correction.py
         timeout-minutes: 5

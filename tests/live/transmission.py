@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real Ollama classification: python3 scripts/test_transmission_live.py [base URL]."""
+"""Exercise real Ollama classification: python3 tests/live/transmission.py [base URL]."""
 import json
 import sys
 import urllib.request

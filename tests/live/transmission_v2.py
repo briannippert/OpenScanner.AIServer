@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise /v2/transmission with the real model: python3 scripts/test_transmission_v2_live.py [base URL]."""
+"""Exercise /v2/transmission with the real model: python3 tests/live/transmission_v2.py [base URL]."""
 import json
 import sys
 import urllib.request

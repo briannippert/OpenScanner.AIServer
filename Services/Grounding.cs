@@ -6,7 +6,7 @@ namespace OpenScanner.AIServer.Services;
 /// Checks that generated text only states what its sources said. A heuristic, not a proof:
 /// every number and every capitalized name in the text (other than a sentence's first word
 /// and generic dispatch vocabulary) must appear in a source. It catches invented addresses,
-/// unit numbers and names, not paraphrase errors. Mirrors scripts/eval_common.py.
+/// unit numbers and names, not paraphrase errors. Mirrors eval/eval_common.py.
 /// </summary>
 public static class Grounding
 {
