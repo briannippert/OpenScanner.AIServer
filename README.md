@@ -745,7 +745,7 @@ These notes use an 8 GB GTX 1070 as the reference card. The numbers are estimate
 
 - Measured on that card with two `large-v3-turbo-q5_0` Whisper instances (about 950 MB each): [`gemma4:e4b`](https://ollama.com/library/gemma4) uses 4,680 MB at an 8,192-token context and stays 100% on the GPU. With Whisper and the LLM working at the same time, the card peaked at 6,621 MB of 8,192 MB.
 - A 7–8B Q4 model generally exceeds the remaining budget. CPU offloading allows larger models at lower speed, depending on system RAM.
-- Keep `Whisper:InstancesPerModel` and `Whisper:MaxResidentModels` at `1` (the defaults) so extra Whisper copies do not consume the remaining VRAM. This trades transcription concurrency and model caching for memory.
+- Keep `Whisper:InstancesPerModel` and `Whisper:MaxResidentModels` at `1` (the defaults) so extra Whisper copies do not consume the remaining VRAM. This trades transcription concurrency and model caching for memory. The installer always writes `InstancesPerModel: 1` and rewrites it on every update, so set a higher value again after updating if you want one.
 - The installer subtracts `Address:ReservedVramMb` (default 4000 MB) and driver headroom before sizing the Whisper pool. This does not reserve memory at runtime. Set it to `0` when Ollama runs on another machine.
 - If memory is still too tight, pull `qwen3:4b` (about 3.2 GB of VRAM at a 4,096-token context) and set `Address:Model` to it. `qwen3:1.7b` is smaller still.
 

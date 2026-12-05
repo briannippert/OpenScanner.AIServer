@@ -587,10 +587,12 @@ if [ "$USE_GPU" = true ] && [ "$VRAM_MB" -gt 0 ]; then
     SLOTS=$(( USABLE / PER_INSTANCE_MB ))
     [ "$SLOTS" -lt 1 ] && SLOTS=1
 
-    if [ "$SLOTS" -ge 2 ]; then INSTANCES=2; else INSTANCES=1; fi
-    MAXMODELS=$(( SLOTS / INSTANCES ))
-    [ "$MAXMODELS" -lt 1 ] && MAXMODELS=1
-    [ "$MAXMODELS" -gt 2 ] && MAXMODELS=2
+    # One process per model: a second copy costs about a model's worth of VRAM
+    # for concurrency that the co-located LLM usually needs more. Raise
+    # Whisper:InstancesPerModel by hand after install if the card has room.
+    INSTANCES=1
+    # Keep a second resident model only on cards with room for four slots.
+    if [ "$SLOTS" -ge 4 ]; then MAXMODELS=2; else MAXMODELS=1; fi
 
     log_info "GPU VRAM: ${VRAM_MB} MB (usable ~${USABLE} MB), est. ${PER_INSTANCE_MB} MB/instance for $WHISPER_MODEL"
     if [ "$USABLE" -lt "$PER_INSTANCE_MB" ]; then
