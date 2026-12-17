@@ -255,10 +255,11 @@ Compare models on your own audio in the web UI's **Test** tab; switching the def
 
 ## Transcript correction
 
-Speech models mishear radio vocabulary as similar-sounding words: "Film 221" for "Salem 221", "Tension Engine 1" for "Attention Engine 1", "Matic 1" for "Medic 1". After transcription, `/transcribe` fixes these in two steps:
+Speech models mishear radio vocabulary as similar-sounding words: "Film 221" for "Salem 221", "Tension Engine 1" for "Attention Engine 1", "Matic 1" for "Medic 1". After transcription, `/transcribe` fixes these in three steps:
 
-1. **Known fixes**, a list you keep on the web UI's **Transcription** tab ("File One" → "Fire Alarm"), applied by whole-word match, ignoring case. Instant and predictable; use it for anything the model misses.
-2. **The LLM** (the metadata model, `Address:Model`), given the transcript, the radio vocabulary, your known fixes, and the town's street list. It is asked for a list of `from` → `to` corrections, never a rewritten transcript, and the server applies each one only if:
+1. **Spoken times.** Dispatch ends most fire transmissions with the 24-hour time, and the speech model writes "ten forty-four" as `10-44`, `1044` or `10:44`. At 10 o'clock, `10-44` is also how a ten-code is written. A number is rewritten as `H:MM` only when it is within 5 minutes before or 2 minutes after the local time of the recording, and it is either the last thing said or comes right after "time" or "timeout". A three-digit number (`223`, often a unit) needs the keyword. The same number repeated at the end of an earlier clause in the readback is rewritten too. Real ten-codes are left alone: one can only match the clock during 10:xx or 22:xx, and then only in that 7-minute window. On 186,000 stored transcripts from seven Salem-area channels, the times said after "time"/"timeout" fell between 3 minutes before and 1 minute after the recording, and no channel used 12-hour times. The rule rewrote 7,665 of 49,758 Salem Fire calls and 425 of 130,140 Salem Police calls (mostly mileage-and-time transport reports); none we sampled was wrong.
+2. **Known fixes**, a list you keep on the web UI's **Transcription** tab ("File One" → "Fire Alarm"), applied by whole-word match, ignoring case. Instant and predictable; use it for anything the model misses.
+3. **The LLM** (the metadata model, `Address:Model`), given the transcript, the radio vocabulary, your known fixes, and the town's street list. It is asked for a list of `from` → `to` corrections, never a rewritten transcript, and the server applies each one only if:
    - `from` appears in the transcript exactly;
    - no number changes, whether written as digits or words;
    - the replacement sounds like the original;
@@ -277,6 +278,7 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 | `Correction:Enabled` | `true` | Correct transcripts by default. |
 | `Correction:KnownFixes` | `[]` | `[{"From": "File One", "To": "Fire Alarm"}]`; whole-word, case-insensitive. |
 | `Correction:TimeoutSeconds` | `15` | Bounds the LLM call, including waiting behind other LLM calls. |
+| `Correction:TimeZone` | server's | IANA zone of the radio system (`America/New_York`), for matching spoken times. |
 
 ### `Address` (LLM)
 
@@ -389,6 +391,7 @@ curl -X POST http://localhost:8090/transcribe \
 | `prompt` | no | Context prompt to guide accuracy. Defaults to `DefaultPrompt`. Whisper only; Parakeet models ignore it. |
 | `includeMetadata` | no | `true` to also return incident metadata |
 | `correct` | no | `false` to skip [transcript correction](#transcript-correction) for this request. Defaults to `Correction:Enabled`. |
+| `recordedAt` | no | ISO 8601 time the audio was recorded, such as `2026-12-16T15:44:24Z` (no offset means UTC). Spoken times are checked against it. Defaults to now, which is right for live audio; send it when transcribing older recordings. |
 | `service` | no | `police` or `fire` context for metadata. Does not change the audio decoding prompt. |
 | `defaultCity`, `defaultState` | no | Locality for this lookup. See [Default locality](#default-locality). |
 
@@ -402,7 +405,7 @@ The response is the transcript. `{"text": ""}` means the audio was blank or sile
 }
 ```
 
-`source` is `list` for a known fix and `model` for an LLM correction. With `correct=false` or correction turned off, the response is only `{"text": "..."}`.
+`source` is `time` for a spoken time written as `H:MM`, `list` for a known fix and `model` for an LLM correction. With `correct=false` or correction turned off, the response is only `{"text": "..."}`.
 
 With `includeMetadata=true`, the response adds `metadata` and `metadataError`:
 
