@@ -79,6 +79,8 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
 
     // Ten-codes ("10-4", "10-1") are status words shared by every call, not identities.
     private static readonly Regex TenCode = new(@"\b10\s*-\s*\d{1,3}\b", RegexOptions.Compiled);
+    // Clock times ("10:44", written by the transcript correction) change from call to call.
+    private static readonly Regex ClockTime = new(@"\b\d{1,2}:\d{2}\b", RegexOptions.Compiled);
     // Road numbers ("Route 28", "I-93", "exit 3") name a road every call on the channel uses.
     private static readonly Regex RoadNumber = new(
         @"\b(?:route|rte|rt|highway|hwy|interstate|exit|i)\s*-?\s*\d+[a-z]?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -94,7 +96,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         var found = new HashSet<string>();
         if (string.IsNullOrWhiteSpace(text)) return found;
         foreach (Match m in Apparatus.Matches(text)) found.Add(m.Groups[1].Value.ToLowerInvariant() + m.Groups[2].Value);
-        foreach (Match m in NumberGroup.Matches(RoadNumber.Replace(TenCode.Replace(text, " "), " ")))
+        foreach (Match m in NumberGroup.Matches(RoadNumber.Replace(TenCode.Replace(ClockTime.Replace(text, " "), " "), " ")))
         {
             var digits = Regex.Replace(m.Value, @"\D", "");
             // One digit is too common to identify anything; long runs are plates or phone numbers.

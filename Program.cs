@@ -162,6 +162,14 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
     var correct = corrector.Enabled;
     if (form.TryGetValue("correct", out var correctValue) && !bool.TryParse(correctValue.ToString(), out correct))
         return Results.BadRequest(new ApiError("correct must be true or false."));
+    DateTimeOffset? recordedAt = null;
+    if (form["recordedAt"].ToString() is { Length: > 0 } recordedValue)
+    {
+        if (!DateTimeOffset.TryParse(recordedValue, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+            return Results.BadRequest(new ApiError("recordedAt must be an ISO 8601 date and time."));
+        recordedAt = parsed;
+    }
     var service = LocationDefaults.NormalizeService(form["service"].ToString());
     if (!LocationDefaults.ValidService(service))
         return Results.BadRequest(new ApiError(LocationDefaults.ServiceError));
@@ -193,7 +201,7 @@ app.MapPost("/transcribe", async (HttpRequest request, WhisperServerPool pool, T
         // only the known-fixes list applied, and correctionError says why.
         CorrectionResult? corrected = null;
         if (correct && !string.IsNullOrWhiteSpace(text) && text.Length <= extractor.MaxTextLength)
-            corrected = await corrector.CorrectAsync(text, defaultCity, defaultState, request.HttpContext.RequestAborted);
+            corrected = await corrector.CorrectAsync(text, defaultCity, defaultState, request.HttpContext.RequestAborted, recordedAt);
         var rawText = corrected is null ? null : text;
         if (corrected is not null) text = corrected.Text;
         if (!includeMetadata)

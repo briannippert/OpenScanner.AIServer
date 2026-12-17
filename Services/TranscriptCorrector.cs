@@ -4,7 +4,10 @@ using OpenScanner.AIServer.Api;
 
 namespace OpenScanner.AIServer.Services;
 
-/// <summary>One change made to a transcript. Source is "list" (Correction:KnownFixes) or "model".</summary>
+/// <summary>
+/// One change made to a transcript. Source is "time" (a spoken clock time written as H:MM),
+/// "list" (Correction:KnownFixes) or "model".
+/// </summary>
 public sealed record TranscriptCorrection(string From, string To, string Source);
 
 public sealed record CorrectionResult(string Text, IReadOnlyList<TranscriptCorrection> Corrections, string? Error);
@@ -83,10 +86,13 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
     /// <summary>Most model corrections per transcript; more means it is rewriting, not fixing.</summary>
     private const int MaxModelCorrections = 8;
 
-    public async Task<CorrectionResult> CorrectAsync(string text, string? city, string? state, CancellationToken ct)
+    /// <param name="recordedAt">When the audio was recorded; the spoken time is checked against it. Defaults to now.</param>
+    public async Task<CorrectionResult> CorrectAsync(string text, string? city, string? state, CancellationToken ct,
+        DateTimeOffset? recordedAt = null)
     {
         var corrections = new List<TranscriptCorrection>();
         if (string.IsNullOrWhiteSpace(text)) return new(text, corrections, null);
+        text = SpokenTimes.Normalize(text, LocalClock(recordedAt ?? DateTimeOffset.Now), corrections);
         text = ApplyKnownFixes(text, KnownFixes(), corrections);
 
         city = LocationDefaults.Normalize(city) ?? LocationDefaults.Normalize(config["Geocoding:DefaultCity"]);
@@ -129,6 +135,21 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
             };
             return new(text, corrections, error);
         }
+    }
+
+    /// <summary>The wall-clock time dispatch would say: Correction:TimeZone (IANA), or the server's zone.</summary>
+    private DateTime LocalClock(DateTimeOffset at)
+    {
+        var zone = TimeZoneInfo.Local;
+        if (config["Correction:TimeZone"] is { Length: > 0 } id)
+        {
+            try { zone = TimeZoneInfo.FindSystemTimeZoneById(id); }
+            catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
+            {
+                logger.LogWarning("Correction:TimeZone {Zone} is not a known time zone; using the server's", id);
+            }
+        }
+        return TimeZoneInfo.ConvertTime(at, zone).DateTime;
     }
 
     private KnownFix[] KnownFixes() => config.GetSection("Correction:KnownFixes").Get<KnownFix[]>() ?? [];

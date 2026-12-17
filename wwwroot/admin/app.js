@@ -368,7 +368,7 @@ $('#test-form').addEventListener('submit', async e => {
         (r.correctionMs != null ? ` + ${(r.correctionMs / 1000).toFixed(2)} s correction` : ''))),
       r.error ? el('p', { class: 'bad' }, r.error) : el('p', { class: 'transcript' }, r.text || '(no speech)'),
       r.corrections?.length ? el('ul', { class: 'corrections' }, r.corrections.map(c =>
-        el('li', {}, el('del', {}, c.from), ' → ', el('ins', {}, c.to), el('span', { class: 'muted' }, c.source === 'list' ? ' (known fix)' : ' (LLM)')))) : null,
+        el('li', {}, el('del', {}, c.from), ' → ', el('ins', {}, c.to), el('span', { class: 'muted' }, c.source === 'list' ? ' (known fix)' : c.source === 'time' ? ' (time)' : ' (LLM)')))) : null,
       r.correctionError ? el('p', { class: 'warn' }, r.correctionError) : null,
       r.rawText != null && r.rawText !== r.text ? el('details', {}, el('summary', { class: 'muted' }, 'As heard'),
         el('p', { class: 'transcript muted' }, r.rawText)) : null)));

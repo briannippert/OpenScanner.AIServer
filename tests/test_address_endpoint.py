@@ -319,7 +319,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
         upload = spec['paths']['/transcribe']['post']['requestBody']['content']['multipart/form-data']['schema']
         assert upload['required'] == ['file']
         assert upload['properties']['file']['format'] == 'binary'
-        assert set(upload['properties']) == {'file', 'model', 'prompt', 'includeMetadata', 'service', 'defaultCity', 'defaultState'}
+        assert set(upload['properties']) == {'file', 'model', 'prompt', 'includeMetadata', 'recordedAt', 'service', 'defaultCity', 'defaultState'}
         assert upload['properties']['includeMetadata']['type'] == 'boolean'
         assert len(spec['paths']['/transcribe']['post']['responses']['200']['content']['application/json']['schema']['oneOf']) == 2
         address = spec['paths']['/address']['post']

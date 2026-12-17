@@ -87,7 +87,7 @@ home = fixture / 'home'
 (home / 'config').mkdir(parents=True)
 # The street guard has no gazetteer here (disabled), so Melville Circle comes from a local place.
 (home / 'config' / 'appsettings.json').write_text(json.dumps({
-    'Correction': {'KnownFixes': [{'From': 'File One', 'To': 'Fire Alarm'}]},
+    'Correction': {'KnownFixes': [{'From': 'File One', 'To': 'Fire Alarm'}], 'TimeZone': 'America/New_York'},
     'Geocoding': {'Places': [{'Name': 'Melville School', 'Address': '1 Melville Circle', 'Street': 'Melville Circle',
                               'City': 'Salem', 'State': 'NH'}]},
 }))
@@ -174,6 +174,37 @@ with tempfile.TemporaryFile(mode='w+') as log:
         status, value = transcribe('profile one and File one', [])
         check(value['text'] == 'profile one and Fire Alarm', value)
         print('PASS: known fixes match whole words, ignoring case')
+
+        # Spoken times: 15:44Z is 10:44 in New York (Correction:TimeZone below).
+        at = '2026-12-16T15:44:24Z'
+        cases = [
+            ('Rescue 4, Searles Road, alpha level, timeout 10-44.', 'Rescue 4, Searles Road, alpha level, timeout 10:44.'),
+            ('Engine 3 in service, 10-43.', 'Engine 3 in service, 10:43.'),          # at the end, a minute early
+            ('The time is 1042. Copy.', 'The time is 10:42. Copy.'),                # keyword, mid-transmission
+            ('Rescue 4 to Parkland, 10-44. Available, 10-44.', 'Rescue 4 to Parkland, 10:44. Available, 10:44.'),
+            ('Medic 1 is 10-8, en route, 10-44 over.', 'Medic 1 is 10-8, en route, 10:44 over.'),
+            ('Engine 1, 10-12 South Village Drive.', None),          # an address, not at the end
+            ('Copy, 10-4.', None),                                   # a ten-code
+            ('Engine 1 clear, 10-50.', None),                        # six minutes later: not the time
+            ('Car 2, 10-38.', None),                                 # earlier than the window
+            ('Mileage 13.44.', None),                                # a decimal
+            ('Respond to 329-10-44.', None),                         # part of a dashed number
+        ]
+        for heard, expected in cases:
+            status, value = transcribe(heard, [], recordedAt=at)
+            check(status == 200, value)
+            check(value['text'] == (expected or heard), (heard, value))
+            if expected:
+                check(all(c['source'] == 'time' for c in value['corrections']), value)
+        status, value = transcribe('Kilian, 223.', [], recordedAt='2026-12-16T07:24:00Z')
+        check(value['text'] == 'Kilian, 223.', value)
+        status, value = transcribe('Your time is 223.', [], recordedAt='2026-12-16T07:24:00Z')
+        check(value['text'] == 'Your time is 2:23.', value)
+        status, value = transcribe('Timeout 23-59.', [], recordedAt='2026-12-17T05:00:30Z')  # 00:00 local
+        check(value['text'] == 'Timeout 23:59.', value)
+        status, value = transcribe('timeout 10-44', [], recordedAt='yesterday-ish')
+        check(status == 400, value)
+        print('PASS: a spoken time matching the recording clock is written H:MM; ten-codes and addresses are not')
 
         count = len(requests)
         status, value = transcribe('Film 221', [('Film 221', 'Salem 221')], correct='false')
