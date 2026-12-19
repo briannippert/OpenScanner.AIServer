@@ -8,10 +8,11 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
     public async Task<TransmissionResponse?> AnalyzeAsync(string text, string? service,
         string? defaultCity, string? defaultState, CancellationToken ct)
     {
-        if (FireTerms.OnlyHail(text)) return null;
-        var fields = await extractor.ExtractTransmissionAsync(text, service, ct);
+        if (FireTerms.OnlyHail(text) || RoutineTraffic.OnlyAcknowledges(text)) return null;
+        var fields = await extractor.ExtractTransmissionAsync(text, service, ct) ?? UnlabeledHospitalRun(text, service);
         if (fields is null) return null;
         RequireSupport(fields, text, null);
+        LabelHospitalRun(fields, text);
         var location = await locations.EnrichAsync(fields, text, ct, defaultCity, defaultState);
         return new TransmissionResponse(fields["callType"]!, fields["service"], fields["summary"]!,
             fields["incidentStatus"], location);
@@ -31,6 +32,28 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             : new[] { "fire", "alarm" }.FirstOrDefault(t => FireTerms.Supports(t, text)) ?? "other";
     }
 
+    /// <summary>A hospital run the model took for chatter, described by its own words; null for anything else.</summary>
+    private static Dictionary<string, string?>? UnlabeledHospitalRun(string text, string? service)
+    {
+        if (service != "fire" || !RoutineTraffic.HospitalRun(text)) return null;
+        var said = FireTerms.Normalize(text).ReplaceLineEndings(" ").Trim();
+        var fields = LocationFields.ToDictionary(f => f, _ => (string?)null);
+        fields["callType"] = "other";   // until LabelHospitalRun, so that linking treats it as a follow-up
+        fields["service"] = service;
+        fields["incidentStatus"] = null;
+        fields["summary"] = said.Length <= 200 ? said : said[..200].TrimEnd() + "...";
+        return fields;
+    }
+
+    /// <summary>A hospital run on a fire channel is medical unless the call reports something more specific.</summary>
+    private static void LabelHospitalRun(Dictionary<string, string?> fields, string text)
+    {
+        if (fields["service"] != "fire" || !RoutineTraffic.HospitalRun(text)) return;
+        if (fields["callType"] is "other" or "rescue" ||
+            fields["callType"] == "alarm" && !FireTerms.Supports("alarm", text))
+            fields["callType"] = "medical";
+    }
+
     private static readonly string[] LocationFields =
         ["placeName", "address", "houseNumber", "street", "unit", "city", "state", "postalCode", "country", "crossStreet"];
     // The parts of a location that must be spoken in the call it is attributed to.
@@ -46,10 +69,14 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         IReadOnlyList<HistoryCall> history, string? service, string? defaultCity, string? defaultState,
         CancellationToken ct)
     {
-        if (FireTerms.OnlyHail(current.Text!)) return null;
+        if (FireTerms.OnlyHail(current.Text!) || RoutineTraffic.OnlyAcknowledges(current.Text!)) return null;
         var radios = new RadioUnits(current, history);
         var extraction = await extractor.ExtractTransmissionWithContextAsync(current, history, radios, service, ct);
-        if (extraction is null) return null;
+        if (extraction is null)
+        {
+            if (UnlabeledHospitalRun(current.Text!, service) is not { } run) return null;
+            extraction = new AddressExtractor.ContextExtraction(run, null, null);
+        }
         var currentText = current.Text!;
         // On a busy channel the model links calls by topic alone ("Cell 213." to a traffic stop
         // ten minutes earlier) and then describes the earlier call. A link is kept only with
@@ -57,7 +84,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         if (extraction.RelatedCallIndex is { } claimedIndex &&
             !LinkSupported(current, claimedIndex, history, extraction.Fields, radios))
         {
-            var alone = await extractor.ExtractTransmissionAsync(currentText, service, ct);
+            var alone = await extractor.ExtractTransmissionAsync(currentText, service, ct) ?? UnlabeledHospitalRun(currentText, service);
             if (alone is null) return null;
             extraction = new AddressExtractor.ContextExtraction(alone, null, AddressExtractor.TransmissionSource);
         }
@@ -73,6 +100,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             fields["callType"] = earlier;
         RequireSupport(fields, currentText, extraction.RelatedCallIndex is { } supporting
             ? LocationDefaults.Normalize(history[supporting].CallType) : null);
+        LabelHospitalRun(fields, currentText);
         var relatedText = extraction.RelatedCallIndex is { } index ? history[index].Text! : null;
         var source = AttributeLocation(fields, extraction.LocationSource, currentText, relatedText);
         if (source is null)

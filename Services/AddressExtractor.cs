@@ -174,9 +174,13 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             "Fire alarm, Engine 1. Go ahead. Received." -> callType ignore.
             "Fire alarm to Engine 1, activated smoke detector at 12 Main Street" -> callType alarm.
             "Fire alarm to Rescue 3, patient having chest pain" -> callType medical.
-            Unit status updates (clearing/leaving the hospital, en route back, in quarters,
-            mileage or odometer readings, available) are routine chatter: callType ignore.
-            "Fire alarm, A2, off of CMC 20.6. On arrival, 20.6." -> callType ignore.
+            A hospital run is medical: transporting a patient, packaging for a hospital, arriving or
+            being off at a hospital, and the starting or ending mileage of that trip. A patient
+            refusal is medical too. "Rescue 1, off at Holy Family, 5.4." -> callType medical,
+            summary "Rescue 1 is off at Holy Family, mileage 5.4." Summarize only what was said.
+            Other unit status updates (clearing the hospital, returning, in quarters, available,
+            fuel) are routine chatter: callType ignore.
+            "Fire alarm, A2, off of CMC 20.6. On arrival, 20.6." -> callType medical.
             Classification definitions (classify the event, not the agency or a radio salutation):
             welfare_check: welfare / well-being checks requested for someone's safety; not medical
             unless an actual medical complaint is stated.
@@ -267,7 +271,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             "arrived", "on location", "10-23") means on_scene and is substantive; "I'm out" with no
             related call stays routine chatter. A unit may give only its number ("12" for Car 12).
             Pure acknowledgments ("copy", "received", "10-4") stay ignore even with a related
-            call, and so do hospital, mileage, in-quarters and available chatter.
+            call, and so do in-quarters and available chatter. A hospital run stays medical.
             For a related call, use the related call's incident type as callType unless the current
             transmission states a different one. Write a summary of the current transmission that names
             the reporting unit (from speaker or the text) and the incident it continues.

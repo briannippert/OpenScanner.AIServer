@@ -1,1 +1,345 @@
-[]
+[
+  {
+    "current": "log_1797478576447",
+    "history": [
+      "log_1797478211400",
+      "log_1797478231493",
+      "log_1797478398339",
+      "log_1797478404504",
+      "log_1797478410622",
+      "log_1797478540836",
+      "log_1797478549674"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      "alarm",
+      "fire"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797689271399",
+    "history": [
+      "log_1797688402766",
+      "log_1797688407198",
+      "log_1797688410645",
+      "log_1797688417239"
+    ],
+    "split": "holdout",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": null,
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797467889244",
+    "history": [
+      "log_1797467368447",
+      "log_1797467488162",
+      "log_1797467500448",
+      "log_1797467621589",
+      "log_1797467631903",
+      "log_1797467763304",
+      "log_1797467830047",
+      "log_1797467839318",
+      "log_1797467849272",
+      "log_1797467880108"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      null,
+      "hazard"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797346458967",
+    "history": [
+      "log_1797346185535",
+      "log_1797346199607",
+      "log_1797346257776",
+      "log_1797346276885",
+      "log_1797346410521"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      "public_assistance",
+      "medical"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797356808183",
+    "history": [
+      "log_1797356194716",
+      "log_1797356205087",
+      "log_1797356489993",
+      "log_1797356495466",
+      "log_1797356632926",
+      "log_1797356641457",
+      "log_1797356659642",
+      "log_1797356767538",
+      "log_1797356788684"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      "traffic_collision",
+      null
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797374205243",
+    "history": [
+      "log_1797373747690",
+      "log_1797373750858",
+      "log_1797373982983",
+      "log_1797373987080",
+      "log_1797373994169",
+      "log_1797374074129",
+      "log_1797374116228",
+      "log_1797374122134",
+      "log_1797374134858",
+      "log_1797374197875"
+    ],
+    "split": "holdout",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": "other",
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797514555395",
+    "history": [
+      "log_1797513725374",
+      "log_1797513732250",
+      "log_1797513741528",
+      "log_1797514546092",
+      "log_1797514551550"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": "medical",
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797629152069",
+    "history": [
+      "log_1797628580033",
+      "log_1797628587039",
+      "log_1797628591678",
+      "log_1797628595939",
+      "log_1797628602543",
+      "log_1797628653122",
+      "log_1797628658682",
+      "log_1797628715822",
+      "log_1797628720332",
+      "log_1797628731825"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      "hazard",
+      "fire",
+      "other"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797619693622",
+    "history": [
+      "log_1797619249616",
+      "log_1797619256511",
+      "log_1797619294241",
+      "log_1797619298786",
+      "log_1797619311026",
+      "log_1797619430502",
+      "log_1797619433237",
+      "log_1797619452086",
+      "log_1797619673477",
+      "log_1797619677966"
+    ],
+    "split": "holdout",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": "public_assistance",
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797650239045",
+    "history": [
+      "log_1797649859227",
+      "log_1797650012120",
+      "log_1797650015614",
+      "log_1797650024360",
+      "log_1797650102285",
+      "log_1797650231299"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": "alarm",
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797124295849",
+    "history": [
+      "log_1797123843370",
+      "log_1797123848489",
+      "log_1797123873957",
+      "log_1797123911913"
+    ],
+    "split": "holdout",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      null,
+      "medical"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797470417451",
+    "history": [
+      "log_1797469888086",
+      "log_1797469924137",
+      "log_1797469962522",
+      "log_1797469998252",
+      "log_1797470034004",
+      "log_1797470079823",
+      "log_1797470238170",
+      "log_1797470247067",
+      "log_1797470373445",
+      "log_1797470380108"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      null,
+      "other"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797363133264",
+    "history": [
+      "log_1797362463268",
+      "log_1797362476664",
+      "log_1797362572782",
+      "log_1797362688126",
+      "log_1797362696153",
+      "log_1797362974298",
+      "log_1797362985922",
+      "log_1797363073516"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      "public_assistance",
+      "other"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797537285307",
+    "history": [
+      "log_1797537029561",
+      "log_1797537077789",
+      "log_1797537159643",
+      "log_1797537173202",
+      "log_1797537188333",
+      "log_1797537220711",
+      "log_1797537224905",
+      "log_1797537237703",
+      "log_1797537248517",
+      "log_1797537270459"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      null,
+      "medical",
+      "other"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797451393670",
+    "history": [
+      "log_1797450630600",
+      "log_1797450691213",
+      "log_1797450732612",
+      "log_1797450741629",
+      "log_1797450787679",
+      "log_1797450795196",
+      "log_1797451005249",
+      "log_1797451090348"
+    ],
+    "split": "development",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": [
+      null,
+      "other",
+      "medical"
+    ],
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  },
+  {
+    "current": "log_1797429580379",
+    "history": [
+      "log_1797428702031",
+      "log_1797429456965"
+    ],
+    "split": "holdout",
+    "kind": "stored_other",
+    "service": "fire",
+    "callType": null,
+    "relatedCallId": "any",
+    "locationSource": "any",
+    "reviewed": true
+  }
+]

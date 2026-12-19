@@ -11,7 +11,7 @@ import threading
 
 HERE = Path(__file__).resolve().parents[1] / 'eval'
 sys.path.insert(0, str(HERE))
-from eval_common import Calls, open_db, ungrounded, v2_request  # noqa: E402
+from eval_common import Calls, category_scores, open_db, ungrounded, v2_request  # noqa: E402
 
 # --- grounding heuristic ---
 assert ungrounded('Engine 1 on scene at 16 Shepherd Ave.', ['Engine 1 on scene', 'smoke detector, 16 Shepherd Ave']) == []
@@ -21,6 +21,13 @@ assert ungrounded('Dispatch advises Patient has chest pain.', ['Fire alarm to Re
 assert ungrounded('Traffic stop at 42 Kelly Road.', ['42, Kelly Road, Mass']) == []
 assert ungrounded(None, ['x']) == []
 print('PASS: summary grounding heuristic')
+
+# --- per-category scores ---
+scores = category_scores([('medical', 'medical'), ('medical', 'other'), (None, 'other'), ([None, 'medical'], None), ('any', 'fire')])
+assert scores['medical'] == dict(labeled=2, found=1, returned=1, wrong=0)
+assert scores['other'] == dict(labeled=0, found=0, returned=2, wrong=2)
+assert scores['chatter'] == dict(labeled=1, found=0, returned=1, wrong=0) and 'fire' not in scores
+print('PASS: per-category scores')
 
 work = tempfile.TemporaryDirectory()
 root = Path(work.name)

@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eval_common import Calls, open_db, service_hint, ungrounded, v2_request  # noqa: E402
+from eval_common import Calls, open_db, print_category_scores, service_hint, ungrounded, v2_request  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -160,6 +160,13 @@ else:
     summarize(results, ['chatter', 'callType', 'relatedCallId', 'locationSource', 'location',
                         'grounded', 'mentions', 'shape'])
 
+# Requests that failed have no answer to score.
+for split in ['development', 'holdout']:
+    answered = [(r['callType'], r['result'].get('callType')) for r in results
+                if r.get('split') == split and 'httpStatus' not in r['result']]
+    if answered:
+        print(f'\n{split} by category:')
+        print_category_scores(answered)
 passed = sum(r['passed'] for r in results)
 print(f'{passed}/{len(results)} manually labeled cases passed')
 sys.exit(0 if passed == len(results) else 1)
