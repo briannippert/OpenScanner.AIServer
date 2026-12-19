@@ -206,3 +206,33 @@ def ungrounded(summary, sources):
         if not re.search(r'\b' + re.escape(word.lower()) + r'\b', haystack):
             missing.append(word)
     return sorted(set(missing))
+
+
+def category_scores(pairs):
+    """
+    Per-category counts from (expected, actual) call types; None is routine chatter. expected may
+    be a list of accepted types. "labeled" counts calls with that one accepted type and "found" how
+    many of them got it; "returned" counts calls given the type and "wrong" those where it was not
+    accepted. Ambiguous labels therefore never count as a miss.
+    """
+    scores = {}
+
+    def entry(kind):
+        return scores.setdefault(kind or 'chatter', dict(labeled=0, found=0, returned=0, wrong=0))
+    for expected, actual in pairs:
+        if expected == 'any':
+            continue
+        accepted = expected if isinstance(expected, list) else [expected]
+        if len(accepted) == 1:
+            entry(accepted[0])['labeled'] += 1
+            entry(accepted[0])['found'] += actual == accepted[0]
+        entry(actual)['returned'] += 1
+        entry(actual)['wrong'] += actual not in accepted
+    return scores
+
+
+def print_category_scores(pairs):
+    scores = category_scores(pairs)
+    print(f'{"category":<22}{"found/labeled":>15}{"wrong/returned":>16}')
+    for kind, s in sorted(scores.items(), key=lambda kv: (-kv[1]['labeled'], kv[0])):
+        print(f'{kind:<22}{str(s["found"]) + "/" + str(s["labeled"]):>15}{str(s["wrong"]) + "/" + str(s["returned"]):>16}')
