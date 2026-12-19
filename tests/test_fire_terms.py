@@ -96,8 +96,9 @@ try:
     # The dispatch center's name, however it is said or misheard.
     for said, given in [
         ('Fire alarm on for Atkinson Fire.', 'Dispatch on for Atkinson Fire.'),
-        ("Fire Alarm, I'm calling Medic 1.", "Dispatch, I'm calling Medic 1."),
-        ('Rescue 1, Fire alarm. Fire alarm answering, Rescue 1.', 'Rescue 1, Dispatch. Dispatch answering, Rescue 1.'),
+        ("Fire Alarm, I'm calling Medic 1 again.", "Dispatch, I'm calling Medic 1 again."),
+        ('Rescue 1, Fire alarm. Fire alarm answering, Rescue 1, go to the scene.',
+         'Rescue 1, Dispatch. Dispatch answering, Rescue 1, go to the scene.'),
         ('Fire alarm. A-2 is clear, Parkland.', 'Dispatch. A-2 is clear, Parkland.'),
         ('Command a fire alarm. Under control.', 'Command a Dispatch. Under control.'),
         ('Commander Fire Alarm, notify state police.', 'Commander Dispatch, notify state police.'),
@@ -120,7 +121,7 @@ try:
     print('PASS: activated fire alarms are unchanged and stay alarm')
 
     # A model that calls everything an alarm or a fire is not believed without support.
-    for said in ["Fire Alarm, I'm calling Medic 1.", 'Fire alarm. All units are on scene.', 'Keys are on the way.']:
+    for said in ["Fire Alarm, I'm calling the property owner.", 'Fire alarm. All units are on scene.', 'Keys are on the way.']:
         assert classify(said, 'alarm') == 'other', said
     for said in ['Rye Fire Department, respond with an ambulance.', 'Fremont Utility 1 responding.', 'Fire Zone 1, all devices.']:
         assert classify(said, 'fire') != 'fire', said
@@ -137,6 +138,28 @@ try:
         assert classify(said, 'fire') is None and classify(said, 'fire', []) is None, said
     assert len(seen) == count, 'a bare hail does not need the model'
     print('PASS: a bare or repeated "fire" is chatter')
+
+    count = len(seen)
+    for said in ['Rescue 1, Fire Alarm. Fire alarm answering, Rescue 1.', "Fire Alarm, I'm calling Medic 1.", '207, go ahead.',
+                 'Car 12, 10-4.', 'Engine 2, radio check. Loud and clear.', 'Thank you. Good night.']:
+        assert classify(said, 'alarm') is None and classify(said, 'alarm', []) is None, said
+    assert len(seen) == count, 'hails and acknowledgments do not need the model'
+    for said in ['Engine 1 responding.', 'Engine 1 on scene.', 'Car 12, 10-23.', 'Car 12, 5-5-5-8.', 'Engine 2, Main Street.',
+                 'Rescue 1, 10.9.', 'Rescue 1, not breathing.', 'Engine 2, 426-9072.']:
+        assert classify(said, 'other') is not None, said
+    print('PASS: hails and acknowledgments are chatter; statuses, plates and mileage reach the model')
+
+    for said in ['Rescue 1, off at Holy Family, 5.4.', 'Transporting one to Parkland, starting mileage zero.',
+                 'Medic 2 is off at the hospital.', 'Rescue 4 is clear with a patient refusal.']:
+        for model_says in ['ignore', 'other', 'rescue', 'alarm']:
+            assert classify(said, model_says) == 'medical', (said, model_says)
+            assert classify(said, model_says, []) == 'medical', (said, model_says)
+    assert classify('Alarm reset, one patient refusal.', 'alarm') == 'alarm'
+    assert classify('Two-car MVA, transporting one to Parkland.', 'traffic_collision') == 'traffic_collision'
+    answer.update(callType='ignore')
+    assert post('/transmission', {'text': 'Off at the hospital.', 'service': 'police'}) == {}
+    assert classify('Engine 2 back in quarters.', 'ignore') is None
+    print('PASS: hospital runs on a fire channel are medical, even when the model ignores them')
 
     # A follow-up keeps the type of the call it continues.
     earlier = {'id': 'h1', 'text': 'Engine 1, smoke detector activation, 16 Shepherd Ave.', 'timestamp': '2026-12-19T15:04:00Z',
