@@ -506,7 +506,8 @@ A supplied `service` is the source channel and is authoritative: it sets the ret
 
 Classification rules worth knowing:
 
-- **"Fire alarm" as a dispatch identifier.** Phrases like "Fire alarm to all companies" or "Engine 1 to Fire alarm" name the dispatcher, so radio-address syntax is normalized to "Dispatch" before classification. Activated alarms, alarm investigations, and resets remain `alarm`, and the identifier never overrides a medical complaint or reported structure fire.
+- **"Fire alarm" as a dispatch identifier.** "Fire alarm" is normally the fire dispatcher's radio name, so it is rewritten to "Dispatch" before classification unless the words around it describe an actual alarm ("fire alarm activation", "a residential fire alarm", "trouble with her fire alarm"). "Still alarm" and "box alarm" are response levels, used for medical calls too, and are rewritten to "assignment"; a "radio box alarm" is a real alarm and is kept.
+- **Alarm and fire need support.** A call is returned as `alarm` or `fire` only when its own words support it (an activation, detector, panel or reset; smoke, flames or a described fire) or it continues an earlier call of that type. Otherwise it takes the linked call's type, or `other`. A department's name ("Rye Fire") is not support. A transmission of nothing but "fire" or "fire alarm", including the speech model repeating "Fire. Fire. Fire." on noise, is routine chatter and is not sent to the model.
 - **Police shorthand traffic stops.** A terse business or location followed by a registration state and plate is a traffic stop even without the word "stop", unless an explicit alarm, theft, or other incident is stated. Radio unit IDs and "in the area" do not establish a stop.
 - **Notifications.** A crash or accident notification is a substantive `other` update. Its stated address is the notification destination, not automatically a crash scene. A location plus an MDT-message update with no stated incident type is also `other`.
 
@@ -853,6 +854,7 @@ python3 tests/test_address_endpoint.py    # endpoint contracts (v1 and v2), fail
 python3 tests/test_model_switch.py        # switching Whisper models evicts the old one before loading
 python3 tests/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
 python3 tests/test_correction.py          # transcript correction: known fixes, LLM guards, failures
+python3 tests/test_fire_terms.py          # "fire alarm" as a radio name, response levels, alarm/fire support
 python3 tests/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 tests/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 tests/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration

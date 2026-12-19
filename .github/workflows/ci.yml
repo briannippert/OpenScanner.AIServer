@@ -75,3 +75,7 @@ jobs:
       - name: Transcript correction tests
         run: python3 tests/test_correction.py
         timeout-minutes: 5
+
+      - name: Fire radio term tests
+        run: python3 tests/test_fire_terms.py
+        timeout-minutes: 5

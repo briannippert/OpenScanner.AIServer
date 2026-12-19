@@ -70,23 +70,6 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             uncertain transcription errors.
             """;
 
-    // Radio unit identifiers: spelled-out apparatus ("Engine 1", "Ambulance 2") and
-    // short alphanumeric designators ("A2", "E-1", "L1", "C3").
-    private const string Unit = @"(?:(?:engine|rescue|medic|ambulance|tower|ladder|truck|squad|car|battalion|chief|forestry|tanker|utility)\s*\d+|[a-z]{1,2}-?\d+)\b";
-    private static readonly Regex FireAlarmAddressing = new(
-        $@"\bfire\s+alarm\b(?=\s+(?:to\s+(?:the\s+)?(?:all\s+companies|companies|units|engine|rescue|medic|ambulance|tower|ladder|battalion)\b|to\s+{Unit}|answering\b|calling\b)|\s*,\s*(?:all\s+companies\b|engine|rescue|medic|ambulance|tower|ladder|battalion|{Unit}))",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex UnitToFireAlarm = new(
-        $@"\b({Unit}\s*,?\s*to\s+)fire\s+alarm\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    /// <summary>
-    /// "Fire alarm" is commonly the fire dispatch center's radio name. Rewrite only that
-    /// radio-address syntax to "Dispatch"; descriptions such as "respond to a fire alarm
-    /// at ..." are preserved so genuine alarm calls remain visible.
-    /// </summary>
-    internal static string NormalizeRadioAddress(string text) =>
-        UnitToFireAlarm.Replace(FireAlarmAddressing.Replace(text, "Dispatch"), "$1Dispatch");
-
     /// <summary>
     /// Distinctive names and plates from the prompt examples. A small model sometimes answers
     /// routine chatter with an example's result ("Traffic stop at Taco Bell, ..."). Output that
@@ -104,7 +87,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
 
     public async Task<Dictionary<string, string?>> ExtractAsync(string text, CancellationToken cancellationToken)
     {
-        using var result = await GenerateAsync(LocationInstructions, NormalizeRadioAddress(text), Schema, 512, cancellationToken);
+        using var result = await GenerateAsync(LocationInstructions, FireTerms.Normalize(text), Schema, 512, cancellationToken);
         if (result.RootElement.ValueKind != JsonValueKind.Object || result.RootElement.EnumerateObject().Count() != Fields.Length)
             throw new JsonException("Unexpected address schema.");
         var values = new Dictionary<string, string?>();
@@ -176,6 +159,11 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             "Fire alarm" is commonly the radio name of the fire dispatch center, like "dispatch".
             In "Fire alarm to all companies", "Fire alarm answering", "Rescue 3 to Fire alarm",
             and "Fire alarm, Engine 1", it identifies the speaker/addressee, NOT an alarm incident.
+            A "still alarm", "box alarm" or "assignment" a unit is sent on is only the size of the
+            response. Classify the complaint that follows: "Ambulance 2 on an assignment, 12 Main
+            Street, for a sick person" -> callType medical. "for an EMD pending" (often misheard as
+            AMD, EMB or AIM) means a medical caller is still being questioned -> callType medical.
+            A fire department's name ("Rye Fire", "Fire Department") is not a fire.
             First identify the actual reported incident after the radio address. Choose alarm only
             when an activated alarm, detector, or alarm investigation/reset is actually described.
             "responding" alone does not establish an alarm or fire. A message/MDT update with
@@ -359,7 +347,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     {
         var properties = TransmissionProperties(service);
         var schema = new { type = "object", properties, required = properties.Keys.ToArray(), additionalProperties = false };
-        var modelText = NormalizeRadioAddress(text);
+        var modelText = FireTerms.Normalize(text);
         var input = $"Service context: {service ?? "unknown"}\nTransmission text:\n{modelText}";
         using var result = await GenerateAsync(TransmissionInstructions, input, schema, 768, cancellationToken);
         if (result.RootElement.ValueKind != JsonValueKind.Object || result.RootElement.EnumerateObject().Count() != properties.Count)
@@ -399,7 +387,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 earlierSummary = LocationDefaults.Normalize(h.Summary),
                 units = Units(radios.Of(index)),
                 sharesUnitWithCurrent = radios.Shared(index) ? true : (bool?)null,
-                text = NormalizeRadioAddress(h.Text!)
+                text = FireTerms.Normalize(h.Text!)
             }),
             current = new
             {
@@ -407,7 +395,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 talkgroup = Identity(current.TalkgroupAlias, current.TalkgroupId, "talkgroup"),
                 speakerChain = LocationDefaults.Normalize(current.SpeakerChain),
                 units = Units(radios.Current),
-                text = NormalizeRadioAddress(current.Text!)
+                text = FireTerms.Normalize(current.Text!)
             }
         }, ModelInputOptions);
         string[]? Units(IReadOnlySet<long> ids) => ids.Count == 0 ? null : ids.Order().Select(radios.Label).ToArray();
@@ -514,7 +502,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 talkgroup = Identity(c.TalkgroupAlias, c.TalkgroupId, "talkgroup"),
                 earlierCallType = LocationDefaults.Normalize(c.CallType),
                 earlierSummary = LocationDefaults.Normalize(c.Summary),
-                text = NormalizeRadioAddress(c.Text!)
+                text = FireTerms.Normalize(c.Text!)
             })
         }, ModelInputOptions);
         using var result = await GenerateAsync(IncidentInstructions, input, schema, 1024, cancellationToken,

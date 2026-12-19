@@ -8,11 +8,27 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
     public async Task<TransmissionResponse?> AnalyzeAsync(string text, string? service,
         string? defaultCity, string? defaultState, CancellationToken ct)
     {
+        if (FireTerms.OnlyHail(text)) return null;
         var fields = await extractor.ExtractTransmissionAsync(text, service, ct);
         if (fields is null) return null;
+        RequireSupport(fields, text, null);
         var location = await locations.EnrichAsync(fields, text, ct, defaultCity, defaultState);
         return new TransmissionResponse(fields["callType"]!, fields["service"], fields["summary"]!,
             fields["incidentStatus"], location);
+    }
+
+    /// <summary>
+    /// An alarm or fire needs support in the call's own words, or a linked earlier call of that
+    /// type. Without either, the model picked it from a name ("Fire Alarm", "Rye Fire") or from
+    /// unrelated calls on the channel: use the linked call's type, else the one of the two the
+    /// words do support ("a Christmas tree catching on fire" is no alarm), else "other".
+    /// </summary>
+    private static void RequireSupport(Dictionary<string, string?> fields, string text, string? linkedType)
+    {
+        if (fields["callType"] == linkedType || FireTerms.Supports(fields["callType"], text)) return;
+        fields["callType"] = linkedType is not null && AddressExtractor.AllowedCallTypes(fields["service"]).Contains(linkedType)
+            ? linkedType
+            : new[] { "fire", "alarm" }.FirstOrDefault(t => FireTerms.Supports(t, text)) ?? "other";
     }
 
     private static readonly string[] LocationFields =
@@ -30,6 +46,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         IReadOnlyList<HistoryCall> history, string? service, string? defaultCity, string? defaultState,
         CancellationToken ct)
     {
+        if (FireTerms.OnlyHail(current.Text!)) return null;
         var radios = new RadioUnits(current, history);
         var extraction = await extractor.ExtractTransmissionWithContextAsync(current, history, radios, service, ct);
         if (extraction is null) return null;
@@ -54,6 +71,8 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             LocationDefaults.Normalize(history[linked].CallType) is { } earlier &&
             AddressExtractor.AllowedCallTypes(fields["service"]).Contains(earlier) && earlier != "other")
             fields["callType"] = earlier;
+        RequireSupport(fields, currentText, extraction.RelatedCallIndex is { } supporting
+            ? LocationDefaults.Normalize(history[supporting].CallType) : null);
         var relatedText = extraction.RelatedCallIndex is { } index ? history[index].Text! : null;
         var source = AttributeLocation(fields, extraction.LocationSource, currentText, relatedText);
         if (source is null)
