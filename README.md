@@ -108,7 +108,7 @@ Options that take a value accept either `--port 8099` or `--port=8099`.
 | `--tarball PATH` | Install from a local release tarball instead of downloading one. |
 | `--migrate-from DIR` | Carry settings and models over from a git-clone install at `DIR`. Normally detected automatically. |
 | `--port N` | Set the listening port and skip the prompt. |
-| `--whisper-model NAME` | Set the default transcription model and skip the prompt: a Whisper model such as `large-v3-turbo-q5_0`, or a Parakeet model such as `parakeet-tdt-0.6b-v2-q8_0` (the default). |
+| `--whisper-model NAME` | Set the default transcription model and skip the prompt: a Whisper model such as `large-v3-turbo-q5_0` (the default), or a Parakeet model such as `parakeet-tdt-0.6b-v2-q8_0`. |
 | `--llm-model NAME` | Select the Ollama model and skip the prompt. `--ollama-model` is an alias. |
 | `--ollama-url URL` | Override the Ollama origin. Otherwise `Address:OllamaUrl` is used. |
 | `--upgrade-ollama` | Force an upgrade of the managed local Ollama using the official installer. |
@@ -216,7 +216,7 @@ When running from source, edit `appsettings.json` in the checkout, or put overri
 | `ModelsDir` | — | Directory of `ggml-*.bin` models. Also drives `/models`. |
 | `WhisperServerBinary` | — | Path to the built `whisper-server` binary. |
 | `ParakeetServerBinary` | `parakeet-server` beside `whisper-server` | Path to the built `parakeet-server` binary, which runs `parakeet-*` models. |
-| `DefaultModel` | `parakeet-tdt-0.6b-v2-q8_0` | Model pre-warmed at startup and used when a request omits `model`. Whisper or Parakeet. |
+| `DefaultModel` | `large-v3-turbo-q5_0` | Model pre-warmed at startup and used when a request omits `model`. Whisper or Parakeet. |
 | `BasePort` | `8100` | First loopback port for spawned `whisper-server` processes. |
 | `InstancesPerModel` | `1` | Processes per model, which sets the concurrency for a single model. |
 | `MaxResidentModels` | `1` | Distinct models kept in memory. Loading another model first evicts the least recently used one and waits for it to exit, so switching models needs memory for only one at a time. A model with requests in flight is evicted after they finish. |
@@ -250,7 +250,9 @@ There is no login: like the rest of the API, the UI trusts your network, so don'
 
 Besides Whisper, the server runs NVIDIA's Parakeet TDT 0.6B models through whisper.cpp's Parakeet support, using `parakeet-server` (in [`native/parakeet-server`](native/parakeet-server), built by `scripts/build_whisper.sh` alongside `whisper-server`). Any model whose id starts with `parakeet-` runs in `parakeet-server`; it is listed by `/models` with `"engine": "parakeet"` and requested like any other model.
 
-The default is the English-only [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0, by NVIDIA). No ggml file of it is published, so [`scripts/convert_parakeet.sh`](scripts/convert_parakeet.sh) builds one on the machine: it downloads NVIDIA's checkpoint (2.5 GB) and CPU-only PyTorch (~1 GB) into a temporary directory, converts with whisper.cpp's converter, quantizes to q8_0 (629 MB), and deletes the rest. It takes about a minute and needs `python3-venv`. The installer runs it when v2 is chosen, and the web UI's **Models** tab offers it as **Build**. The multilingual v3 downloads ready-made from [ggml-org/parakeet-GGUF](https://huggingface.co/ggml-org/parakeet-GGUF).
+The default is Whisper `large-v3-turbo-q5_0`, which hears scanner audio most accurately. Parakeet is the faster choice, especially without a GPU.
+
+The recommended Parakeet model is the English-only [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0, by NVIDIA). No ggml file of it is published, so [`scripts/convert_parakeet.sh`](scripts/convert_parakeet.sh) builds one on the machine: it downloads NVIDIA's checkpoint (2.5 GB) and CPU-only PyTorch (~1 GB) into a temporary directory, converts with whisper.cpp's converter, quantizes to q8_0 (629 MB), and deletes the rest. It takes about a minute and needs `python3-venv`. The installer runs it when v2 is chosen, and the web UI's **Models** tab offers it as **Build**. The multilingual v3 downloads ready-made from [ggml-org/parakeet-GGUF](https://huggingface.co/ggml-org/parakeet-GGUF).
 
 On 30 Salem Fire and Police calls on a GTX 1070:
 

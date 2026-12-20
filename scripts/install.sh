@@ -17,7 +17,7 @@
 #   --migrate-from <dir>    carry settings and models over from an old git-clone install
 #   --port <n>              port to listen on (otherwise prompted; default 8090)
 #   --whisper-model <name>  default transcription model, Whisper or Parakeet
-#                           (e.g. parakeet-tdt-0.6b-v2-q8_0; otherwise prompted)
+#                           (e.g. large-v3-turbo-q5_0; otherwise prompted)
 #   --llm-model <name>      Ollama model (otherwise prompted; --ollama-model is an alias)
 #   --ollama-url <url>      Ollama origin (otherwise the configured Address:OllamaUrl)
 #   --upgrade-ollama        force an upgrade of the managed local Ollama
@@ -280,7 +280,7 @@ setting() {
 }
 
 log_step "Whisper model"
-CURRENT_MODEL=$(setting '.Whisper.DefaultModel' 'parakeet-tdt-0.6b-v2-q8_0')
+CURRENT_MODEL=$(setting '.Whisper.DefaultModel' 'large-v3-turbo-q5_0')
 if [ -n "$WHISPER_MODEL_CHOICE" ]; then
     WHISPER_MODEL="$WHISPER_MODEL_CHOICE"
 elif [ -z "$PROMPT_IN" ]; then
@@ -290,9 +290,9 @@ else
     echo -e "  Default transcription model to keep resident (models can be switched per-request"
     echo -e "  from OpenScanner or in the web UI; this one is pre-warmed at startup):"
     echo ""
-    echo -e "    ${BOLD}1)${NC} parakeet-tdt-0.6b-v2-q8_0  - NVIDIA Parakeet v2 (English). ~3x faster than turbo, fast on CPU"
-    echo -e "                                     (~630 MB; built here from NVIDIA's checkpoint, ~3.5 GB of downloads) [recommended]"
-    echo -e "    ${BOLD}2)${NC} large-v3-turbo-q5_0        - Whisper. Most accurate on scanner audio, fast on GPU (~550 MB)"
+    echo -e "    ${BOLD}1)${NC} large-v3-turbo-q5_0        - Whisper. Most accurate on scanner audio, fast on GPU (~550 MB) [recommended]"
+    echo -e "    ${BOLD}2)${NC} parakeet-tdt-0.6b-v2-q8_0  - NVIDIA Parakeet v2 (English). ~3x faster than turbo, fast on CPU"
+    echo -e "                                     (~630 MB; built here from NVIDIA's checkpoint, ~3.5 GB of downloads)"
     echo -e "    ${BOLD}3)${NC} large-v3                   - Whisper. Slowest (~3 GB)"
     echo -e "    ${BOLD}4)${NC} medium.en                  - Whisper. High accuracy, slower (~1.5 GB)"
     echo -e "    ${BOLD}5)${NC} small.en                   - Whisper. Good balance (~500 MB)"
@@ -301,8 +301,8 @@ else
     echo ""
     ask "Select a model [1-7] (press Enter to keep ${BOLD}$CURRENT_MODEL${NC}): "
     case "$REPLY" in
-        1) WHISPER_MODEL="parakeet-tdt-0.6b-v2-q8_0" ;;
-        2) WHISPER_MODEL="large-v3-turbo-q5_0" ;;
+        1) WHISPER_MODEL="large-v3-turbo-q5_0" ;;
+        2) WHISPER_MODEL="parakeet-tdt-0.6b-v2-q8_0" ;;
         3) WHISPER_MODEL="large-v3" ;;
         4) WHISPER_MODEL="medium.en" ;;
         5) WHISPER_MODEL="small.en" ;;
