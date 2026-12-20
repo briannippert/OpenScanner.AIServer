@@ -51,6 +51,13 @@ public static partial class AdminEndpoints
             return Results.Ok(new { file = store.LocalPath, settings = store.GetAll() });
         });
 
+        api.MapGet("/queue", (RequestQueue requests) => Results.Ok(new
+        {
+            transcription = requests.Current(RequestQueue.Transcription),
+            llm = requests.Current(RequestQueue.Llm),
+            recent = requests.Recent(),
+        }));
+
         api.MapGet("/status", async (WhisperServerPool pool, ModelManager models, Gazetteer gazetteer, CancellationToken ct) =>
         {
             var hw = pool.Hardware;

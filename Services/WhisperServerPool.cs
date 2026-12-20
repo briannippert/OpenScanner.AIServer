@@ -28,6 +28,7 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     private readonly ConcurrentDictionary<string, ModelPool> _pools = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _portLock = new();
     private readonly HashSet<int> _usedPorts = new();
+    private readonly RequestQueue _requests;
     private readonly SemaphoreSlim _evictLock = new(1, 1);
     private readonly Lazy<HardwareInfo> _hardwareInfo;
     private readonly CancellationTokenSource _stopping = new();
@@ -36,8 +37,10 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
     private IDisposable? _configWatch;
     private volatile bool _disposed;
 
-    public WhisperServerPool(ILogger<WhisperServerPool> logger, IHttpClientFactory httpClientFactory, IConfiguration config)
+    public WhisperServerPool(ILogger<WhisperServerPool> logger, IHttpClientFactory httpClientFactory, IConfiguration config,
+        RequestQueue requests)
     {
+        _requests = requests;
         _logger = logger;
         _httpClientFactory = httpClientFactory;
         _config = config;
@@ -220,9 +223,27 @@ public sealed class WhisperServerPool : IHostedService, IDisposable
         if (!File.Exists(BinaryFor(modelName)))
             throw new WhisperModelException($"Model '{modelName}' needs {(parakeet ? "parakeet-server" : "whisper-server")}, which is not installed.");
 
+        using var request = _requests.Enter(RequestQueue.Transcription, "transcription", modelName);
+        try
+        {
+            var text = await TranscribeAsync(request, wavPath, modelName, parakeet, prompt, ct);
+            request.Succeeded();
+            return text;
+        }
+        catch (Exception ex)
+        {
+            request.Failed(ex);
+            throw;
+        }
+    }
+
+    private async Task<string?> TranscribeAsync(RequestQueue.Item request, string wavPath, string modelName, bool parakeet,
+        string? prompt, CancellationToken ct)
+    {
         var instance = await AcquireAsync(modelName, ct);
         try
         {
+            request.Assign($"{instance.Port}");
             using var content = new MultipartFormDataContent();
             await using var fs = File.OpenRead(wavPath);
             var fileContent = new StreamContent(fs);

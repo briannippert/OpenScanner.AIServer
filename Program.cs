@@ -50,6 +50,7 @@ builder.Services.AddHttpClient("address", client => client.Timeout = Timeout.Inf
 builder.Services.AddSingleton<AddressExtractor>();
 builder.Services.AddSingleton<TransmissionAnalyzer>();
 builder.Services.AddSingleton<IncidentSummarizer>();
+builder.Services.AddSingleton<RequestQueue>();
 builder.Services.AddSingleton<TranscriptCorrector>();
 builder.Services.AddSingleton<LocationEnricher>();
 builder.Services.AddHttpClient("geocoding", client =>
