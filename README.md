@@ -236,6 +236,7 @@ Open the server's address in a browser (for example `http://192.168.1.100:8090/`
 |---|---|
 | **Status** | Transcription readiness and loaded models, CPU/GPU and live VRAM use, Ollama reachability and loaded models, street lists |
 | **Transcription**, **LLM**, **Location** | Edit settings, including the known-places list. Changes are validated, written to `config/appsettings.json` (the previous file is kept as `appsettings.json.prev`), and take effect without a restart |
+| **Location → Street lists** | **Refresh from OpenScanner** reads the towns your OpenScanner channels cover (set **OpenScanner URL** first) and downloads each one's street and business list, retrying when OpenStreetMap's server is busy. These towns are loaded at every start. For a channel covering many towns, add a **Region**: its name is the channel's city in OpenScanner (such as `Seacoast`), and it covers the towns you list or, without a list, those of the state within some miles of a center town, less any you exclude. A call there is located in the town it names, or the only one that has its street |
 | **Models** | Download Whisper and Parakeet models from a fixed catalog, delete unused ones, and pull Ollama models, with progress |
 | **Test** | Upload a clip and transcribe it with one or two models side by side, with timings |
 | **Logs** | The server's recent log entries (the last 2,000), with level and text filters |

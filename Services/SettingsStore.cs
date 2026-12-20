@@ -82,6 +82,12 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
         new("Geocoding:DefaultState", "Location", "Default state", "string", "Two-letter code, e.g. NH."),
         new("Geocoding:Places", "Location", "Known places", "places",
             "Businesses and landmarks dispatch refers to by name."),
+        new("Geocoding:Regions", "Location", "Regions", "regions",
+            "For a channel covering many towns. Name is the channel's city in OpenScanner, e.g. Seacoast. List its towns, or leave " +
+            "them blank to cover every town in the state within some miles of a center town, except the excluded ones. Save, then " +
+            "refresh the street lists below."),
+        new("OpenScanner:Url", "Location", "OpenScanner URL", "url",
+            "Where Refresh from OpenScanner, below, reads your channels' towns, e.g. http://raspberrypi/."),
         new("Geocoding:Gazetteer:Enabled", "Location", "Street list (OpenStreetMap)", "bool", Default: true),
         new("Geocoding:Gazetteer:RefreshDays", "Location", "Street list refresh (days)", "int", Default: 30, Min: 1, Max: 365),
         new("Geocoding:TimeoutSeconds", "Location", "Geocoder timeout (s)", "int", Default: 30, Min: 1, Max: 300),
@@ -127,6 +133,8 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
             case "places":
                 var places = section.Get<LocalPlace[]>() ?? [];
                 return JsonSerializer.SerializeToNode(places, JsonOptions);
+            case "regions":
+                return JsonSerializer.SerializeToNode(section.Get<RegionSetting[]>() ?? [], JsonOptions);
             case "fixes":
                 return JsonSerializer.SerializeToNode(section.Get<KnownFix[]>() ?? [], JsonOptions);
             case "bool":
@@ -206,6 +214,8 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
                 return null;
             case "places":
                 return ValidatePlaces(value, out clean);
+            case "regions":
+                return ValidateRegions(value, out clean);
             case "fixes":
                 return ValidateFixes(value, out clean);
         }
@@ -224,6 +234,7 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
                 if (s.Length == 0 && def.Key == "Address:Model") return "A metadata model is required.";
                 break;
             case "url":
+                if (s.Length == 0 && def.Key == "OpenScanner:Url") break;
                 if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
                     return "Must be an http:// or https:// URL.";
                 if (!s.EndsWith('/')) s += "/";
@@ -264,6 +275,37 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
                 return $"Fix {i + 1}: at most 100 characters without control characters.";
         }
         clean = JsonSerializer.SerializeToNode(fixes, JsonOptions);
+        return null;
+    }
+
+    private static string? ValidateRegions(JsonNode value, out JsonNode? clean)
+    {
+        clean = null;
+        if (value is not JsonArray array) return "Must be a list of regions.";
+        if (array.Count > 20) return "At most 20 regions.";
+        RegionSetting[] regions;
+        try { regions = array.Deserialize<RegionSetting[]>(JsonOptions) ?? []; }
+        catch (JsonException) { return "Each region needs a name, a state, and towns or a whole number of miles around a center town."; }
+        for (var i = 0; i < regions.Length; i++)
+        {
+            var r = regions[i];
+            r.Name = r.Name?.Trim() ?? "";
+            r.Center = r.Center?.Trim() ?? "";
+            r.State = Geo.StateCode(r.State ?? "").ToUpperInvariant();
+            r.Exclude = (r.Exclude ?? []).Select(e => e.Trim()).Where(e => e.Length > 0).ToArray();
+            r.Towns = (r.Towns ?? []).Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (r.Name.Length == 0) return $"Region {i + 1}: a name is required.";
+            if (r.Towns.Length == 0 && r.Center.Length == 0) return $"Region {i + 1}: list its towns, or give a center town and miles.";
+            if (r.Towns.Length > 100) return $"Region {i + 1}: at most 100 towns.";
+            if (r.Towns.Append(r.Center).Contains(r.Name, StringComparer.OrdinalIgnoreCase))
+                return $"Region {i + 1}: the name must differ from its towns' names.";
+            if (!Regex.IsMatch(r.State, "^[A-Z]{2}$")) return $"Region {i + 1}: state must be a two-letter code.";
+            if (r.Towns.Length == 0 && r.Miles is < 1 or > 60) return $"Region {i + 1}: miles must be between 1 and 60.";
+            if (r.Exclude.Concat(r.Towns).Append(r.Name).Append(r.Center).Any(f => f.Length > 100 || f.Any(char.IsControl)))
+                return $"Region {i + 1}: names must be at most 100 characters without control characters.";
+        }
+        if (regions.DistinctBy(r => (r.Name.ToUpperInvariant(), r.State)).Count() < regions.Length) return "Two regions have the same name.";
+        clean = JsonSerializer.SerializeToNode(regions, JsonOptions);
         return null;
     }
 

@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ['placeName', 'address', 'houseNumber', 'street', 'unit', 'city', 'state', 'postalCode', 'country', 'crossStreet']
 calls = {'streets': 0, 'buildings': 0, 'select': 0}
 overpass_calls = {}
+busy = {'Derry': 2}  # 502s to send before answering, as the real server does when overloaded
+CHANNELS = [{'city': 'Salem ', 'state': 'NH'}, {'city': 'Salem', 'state': 'NH'}, {'city': 'Derry / Nowhere', 'state': 'New Hampshire'},
+            {'city': 'Coast', 'state': 'NH'}, {'city': None, 'state': None}]
 select_answer = 0
 
 def way(way_id, name, nodes):
@@ -50,6 +53,11 @@ SALEM = [
 ]
 CENSUS_STREETS = {'Shepard Avenue', 'Pelham Road', 'Kelly Road', 'Kelby Road', 'Photon Street', 'Woodmeadow Drive'}
 
+# A region: the towns within 20 miles of Exeter, less Portsmouth. Faraway is out of range.
+COAST = {'Exeter': (42.98, -70.95), 'Rye': (43.01, -70.77), 'East Rye': (43.02, -70.80), 'Portsmouth': (43.07, -70.76), 'Faraway': (43.60, -70.95)}
+COAST_STREETS = {'Exeter': ['Main Street', 'Water Street'], 'Rye': ['Main Street', 'Ocean Boulevard'], 'East Rye': ['Main Street', 'Pelham Road']}
+CENSUS_STREETS |= {'Main Street', 'Ocean Boulevard'}
+
 # What the extraction model "hears" for each transmission.
 EXTRACTIONS = {
     'repair': dict(address='16 Shepherd Ave', houseNumber='16', street='Shepherd Ave'),
@@ -62,6 +70,12 @@ EXTRACTIONS = {
     'Market Basket': dict(placeName='Market Basket'),
     'Dunkin': dict(placeName='Dunkin'),
     'Market Baskett': dict(placeName='Market Baskett'),
+    'Rye, 10 Main Street': dict(address='10 Main Street', houseNumber='10', street='Main Street'),
+    'East Rye, 10 Main Street': dict(address='10 Main Street', houseNumber='10', street='Main Street'),
+    '10 Main Street by Exeter Road': dict(address='10 Main Street', houseNumber='10', street='Main Street'),
+    'Rye Engine 2 to East Rye, 10 Main Street': dict(address='10 Main Street', houseNumber='10', street='Main Street'),
+    '10 Main Street to Rye Hospital': dict(address='10 Main Street', houseNumber='10', street='Main Street'),
+    '10 Ocean Boulevard': dict(address='10 Ocean Boulevard', houseNumber='10', street='Ocean Boulevard'),
     'fallback': dict(address='40 Photon St', houseNumber='40', street='Photon St'),
 }
 
@@ -75,7 +89,9 @@ class Backend(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
-        if parsed.path == '/buildings':
+        if parsed.path == '/api/channels':
+            self.reply(CHANNELS)
+        elif parsed.path == '/buildings':
             calls['buildings'] += 1
             self.reply({'features': []})
         elif parsed.path == '/streets':
@@ -104,11 +120,24 @@ class Backend(http.server.BaseHTTPRequestHandler):
             raw = self.rfile.read(int(self.headers['Content-Length']))
         if self.path == '/overpass':
             query = urllib.parse.parse_qs(raw.decode())['data'][0]
-            assert '"ISO3166-2"="US-NH"' in query and 'out geom;' in query, query
-            city = next(c for c in ('Salem', 'Nowhere', 'Broken') if f'"name"~"^{c}$",i' in query)
+            assert '"ISO3166-2"="US-NH"' in query, query
+            if 'out geom;' not in query:
+                calls['regions'] = calls.get('regions', 0) + 1
+                names = ['Exeter'] if '"name"~"^Exeter$"' in query else COAST
+                assert names != COAST or '(around:32187,42.98,-70.95)' in query, query
+                self.reply({'elements': [{'type': 'relation', 'id': 1, 'tags': {'name': n},
+                    'center': dict(zip(('lat', 'lon'), COAST[n]))} for n in names]})
+                return
+            if town := next((c for c in COAST if f'"name"~"^{c}$",i' in query), None):
+                overpass_calls[town] = overpass_calls.get(town, 0) + 1
+                self.reply({'elements': [way(i, s, [(i * 10, 43 + i / 1000, -70.9), (i * 10 + 1, 43 + i / 1000, -70.899)])
+                    for i, s in enumerate(COAST_STREETS[town], 1)]})
+                return
+            city = next(c for c in ('Salem', 'Nowhere', 'Broken', 'Derry') if f'"name"~"^{c}$",i' in query)
             overpass_calls[city] = overpass_calls.get(city, 0) + 1
             if city == 'Broken': self.send_error(504); return
-            self.reply({'elements': SALEM if city == 'Salem' else []})
+            if busy.get(city): busy[city] -= 1; self.send_error(502); return
+            self.reply({'elements': SALEM if city in ('Salem', 'Derry') else []})
             return
         assert self.path == '/api/chat'
         request = json.loads(raw)
@@ -145,7 +174,10 @@ with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile(mode='w+') a
         Geocoding__PlaceEndpoint=upstream + '/buildings', Geocoding__StreetEndpoint=upstream + '/streets',
         Geocoding__TimeoutSeconds='20', Geocoding__DefaultCity='Salem', Geocoding__DefaultState='NH',
         Geocoding__Gazetteer__Enabled='true', Geocoding__Gazetteer__Endpoint=upstream + '/overpass',
-        Geocoding__Gazetteer__CacheDir=cache,
+        Geocoding__Gazetteer__CacheDir=cache, Geocoding__Gazetteer__RetrySeconds='1', OpenScanner__Url=upstream + '/',
+        Geocoding__Regions__0__Name='Coast', Geocoding__Regions__0__Center='Exeter', Geocoding__Regions__0__State='NH',
+        Geocoding__Regions__1__Name='Listed', Geocoding__Regions__1__State='NH', Geocoding__Regions__1__Towns__0='Rye',
+        Geocoding__Regions__0__Miles='20', Geocoding__Regions__0__Exclude__0='Portsmouth',
         Whisper__WhisperServerBinary='/nonexistent/test-whisper', DOTNET_ENVIRONMENT='Production')
 
     def start():
@@ -220,6 +252,42 @@ with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile(mode='w+') a
             time.sleep(1.5)
             assert overpass_calls[city] == 1, overpass_calls
         assert [c['city'] for c in get('/health')['gazetteer']] == ['Salem']
+
+        # Refresh from OpenScanner: its channels' towns, once each, splitting "Derry / Nowhere".
+        def refresh():
+            try:
+                with urllib.request.urlopen(urllib.request.Request(base + '/admin/api/gazetteer/refresh', method='POST'), timeout=30) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as error: return error.code, json.load(error)
+        towns = lambda: {t['city']: t for t in get('/admin/api/gazetteer')['towns']}
+        assert towns() == {}
+        status, body = refresh()
+        assert status == 202 and [t['city'] for t in body['towns']] == ['Derry', 'Nowhere', 'Salem'], body
+        assert refresh()[0] == 409
+        wait_for(lambda: not get('/admin/api/gazetteer')['running'], 'the refresh to finish')
+        assert {c: t['status'] for c, t in towns().items()} == {'Coast': 'ready', 'Listed': 'ready', 'Derry': 'ready', 'Nowhere': 'notFound',
+            'Salem': 'ready', 'Exeter': 'ready', 'Rye': 'ready', 'East Rye': 'ready'}, towns()
+        assert '3 towns within 20 miles of Exeter' in towns()['Coast']['message'], towns()['Coast']
+        # Derry was retried past two 502s; Salem's list is recent, so it was not downloaded again.
+        assert overpass_calls['Derry'] == 3 and overpass_calls['Salem'] == 1, overpass_calls
+        # A second refresh reuses the region's towns instead of searching again.
+        assert calls['regions'] == 2 and refresh()[0] == 202
+        wait_for(lambda: not get('/admin/api/gazetteer')['running'], 'the second refresh')
+        assert calls['regions'] == 2 and overpass_calls['Rye'] == 1, (calls, overpass_calls)
+
+        # On a region's channel, the call's town is the one it names...
+        def located(text):
+            result = address(text, 'Coast')
+            return result['city'], result['geocode'] and result['geocode']['matchedAddress']
+        assert located('Rye, 10 Main Street') == ('Rye', '10 Main Street, RYE, NH, 03079'), located('Rye, 10 Main Street')
+        assert located('East Rye, 10 Main Street') == ('East Rye', '10 Main Street, EAST RYE, NH, 03079')
+        # ...or the only one with its street. Main Street is in all three, and Exeter Road names no town: no guess.
+        assert located('10 Ocean Boulevard') == ('Rye', '10 Ocean Boulevard, RYE, NH, 03079')
+        assert located('10 Main Street by Exeter Road') == (None, None)
+        # A unit's town gives way to the call's, and a hospital's town is where the patient goes.
+        assert located('Rye Engine 2 to East Rye, 10 Main Street')[0] == 'East Rye'
+        assert located('10 Main Street to Rye Hospital') == (None, None)
+        assert 'Coast' not in overpass_calls
     except BaseException:
         log.seek(0); print(log.read()[-4000:])
         raise
@@ -232,6 +300,9 @@ with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile(mode='w+') a
         wait_for(lambda: get('/health')['gazetteer'], 'the saved city to load')
         assert address('corner')['geocode']['precision'] == 'intersection'
         assert overpass_calls['Salem'] == 1, overpass_calls
+        # The scanned towns are loaded again without any call asking for them.
+        wait_for(lambda: {c['city'] for c in get('/health')['gazetteer']} == {'Derry', 'Salem', 'Exeter', 'Rye', 'East Rye'}, 'the scanned towns to load')
+        assert overpass_calls['Derry'] == 3, overpass_calls
     finally:
         app.terminate(); app.wait(timeout=20)
 print('ok')

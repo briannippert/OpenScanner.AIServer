@@ -71,6 +71,8 @@ function showTab(name) {
   const section = settingsGroups.has(name) ? 'settings' : name;
   for (const s of document.querySelectorAll('.tab')) s.classList.toggle('active', s.id === 'tab-' + section);
   if (settingsGroups.has(name)) renderSettings();
+  $('#towns-panel').hidden = name !== 'Location';
+  if (name === 'Location') loadTowns();
   if (name === 'status') loadStatus();
   if (name === 'models') loadModels();
   if (name === 'test') loadTestModels();
@@ -201,7 +203,9 @@ function input(def) {
         el('datalist', { id }, ollamaModels.map(n => el('option', { value: n })))];
     }
     case 'places':
-      return placesEditor(def, value || []);
+      return tableEditor(def, value || [], placeColumns, { Name: '', Aliases: [], Address: '', City: '', State: '' }, 'Add place');
+    case 'regions':
+      return tableEditor(def, value || [], regionColumns, { Name: '', State: '', Towns: [], Center: '', Miles: 0, Exclude: [] }, 'Add region');
     case 'fixes':
       return fixesEditor(def, value || []);
     default:
@@ -212,17 +216,22 @@ function input(def) {
 
 const placeColumns = [['Name', 'Name'], ['Aliases', 'Aliases (comma-separated)'], ['Address', 'Street address'],
   ['City', 'City'], ['State', 'State'], ['PostalCode', 'ZIP']];
+const regionColumns = [['Name', 'Name'], ['State', 'State'], ['Towns', 'Towns (comma-separated)'], ['Center', 'or center town'], ['Miles', 'Miles'],
+  ['Exclude', 'Exclude (comma-separated)']];
 
-function placesEditor(def, places) {
-  const rows = places.map(p => ({ ...p }));
+/** Rows of text inputs; a list or number in the blank row is edited as one. */
+function tableEditor(def, items, columns, blank, addLabel) {
+  const rows = items.map(p => ({ ...p }));
   const commit = () => setEdit(def, rows.map(r => ({ ...r })));
   const body = el('tbody');
   const render = () => body.replaceChildren(...rows.map((row, i) => el('tr', {},
-    placeColumns.map(([field]) => el('td', {}, el('input', {
-      value: field === 'Aliases' ? (row.Aliases || []).join(', ') : row[field] ?? '',
+    columns.map(([field]) => el('td', {}, el('input', {
+      type: typeof blank[field] === 'number' ? 'number' : 'text',
+      value: Array.isArray(blank[field]) ? (row[field] || []).join(', ') : row[field] ?? '',
       disabled: !def.editable,
       oninput: e => {
-        row[field] = field === 'Aliases' ? e.target.value.split(',').map(a => a.trim()).filter(Boolean) : e.target.value;
+        row[field] = Array.isArray(blank[field]) ? e.target.value.split(',').map(a => a.trim()).filter(Boolean)
+          : typeof blank[field] === 'number' ? Number(e.target.value) : e.target.value;
         commit();
       },
     }))),
@@ -230,9 +239,9 @@ function placesEditor(def, places) {
       onclick: () => { rows.splice(i, 1); render(); commit(); } }, '✕')))));
   render();
   return el('div', {},
-    el('table', { class: 'places' }, el('thead', {}, el('tr', {}, placeColumns.map(([, h]) => el('th', {}, h)), el('th'))), body),
+    el('table', { class: 'places' }, el('thead', {}, el('tr', {}, columns.map(([, h]) => el('th', {}, h)), el('th'))), body),
     el('button', { type: 'button', disabled: !def.editable, style: 'margin-top:6px',
-      onclick: () => { rows.push({ Name: '', Aliases: [], Address: '', City: '', State: '' }); render(); commit(); } }, 'Add place'));
+      onclick: () => { rows.push({ ...blank }); render(); commit(); } }, addLabel));
 }
 
 function fixesEditor(def, fixes) {
@@ -254,7 +263,7 @@ function fixesEditor(def, fixes) {
 }
 
 // Editors that need the full width, below their label.
-const wideTypes = new Set(['text', 'places', 'fixes', 'path']);
+const wideTypes = new Set(['text', 'places', 'regions', 'fixes', 'path']);
 
 function renderSettings(errors = {}) {
   const group = currentTab;
@@ -292,6 +301,40 @@ $('#settings-form').addEventListener('submit', async e => {
 $('#reset-settings').addEventListener('click', () => { edits.clear(); renderSettings(); flash($('#settings-message'), ''); });
 
 window.addEventListener('beforeunload', e => { if (edits.size) e.preventDefault(); });
+
+// ---- street lists (Location) -------------------------------------------------
+
+let townsTimer = null;
+const townStates = { waiting: ['waiting', ''], loading: ['downloading…', 'warn'], ready: ['ready', 'ok'], notFound: ['not found', 'bad'], failed: ['failed', 'bad'] };
+
+function renderTowns({ running, towns }) {
+  $('#towns-refresh').disabled = running;
+  const done = towns.filter(t => !['waiting', 'loading'].includes(t.status)).length;
+  $('#towns-refresh span').textContent = running ? `Refreshing… ${done} of ${towns.length}` : 'Refresh from OpenScanner';
+  $('#towns').replaceChildren(...(towns.length ? [
+    el('tr', {}, ['Town', 'Streets', 'Businesses', 'Downloaded', 'State'].map(h => el('th', {}, h))),
+    ...towns.map(t => el('tr', {},
+      el('td', {}, `${t.city}, ${t.state}`), el('td', { class: 'num' }, t.streets), el('td', { class: 'num' }, t.places),
+      el('td', {}, t.fetchedAt ? new Date(t.fetchedAt).toLocaleDateString() : ''),
+      el('td', {}, el('span', { class: 'pill ' + townStates[t.status][1] }, townStates[t.status][0]),
+        t.message && el('span', { class: 'muted small' }, ' ' + t.message))))]
+    : [el('tr', {}, el('td', { class: 'muted' }, 'Not read from OpenScanner yet.'))]));
+}
+
+async function loadTowns() {
+  clearTimeout(townsTimer);
+  let running = true;
+  try { const t = await api('/gazetteer'); renderTowns(t); running = t.running; } catch { /* retry */ }
+  if (running && currentTab === 'Location') townsTimer = setTimeout(loadTowns, 2000);
+}
+
+$('#towns-refresh').addEventListener('click', async () => {
+  const message = $('#towns-message');
+  message.hidden = true;
+  $('#towns-refresh').disabled = true;
+  try { await api('/gazetteer/refresh', { method: 'POST' }); } catch (e) { message.textContent = e.message; message.hidden = false; }
+  loadTowns();
+});
 
 // ---- models ----------------------------------------------------------------
 

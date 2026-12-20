@@ -97,6 +97,9 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
 
         city = LocationDefaults.Normalize(city) ?? LocationDefaults.Normalize(config["Geocoding:DefaultCity"]);
         state = LocationDefaults.Normalize(state) ?? LocationDefaults.Normalize(config["Geocoding:DefaultState"]);
+        // On a channel covering several towns, the one the call names.
+        if (gazetteer.RegionTowns(city, state) is { } members && Gazetteer.MentionedTowns(members, text) is [var town])
+            city = town.City;
         var streets = Streets(city, state);
         try
         {
@@ -277,8 +280,9 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
     private IReadOnlyCollection<string> Streets(string? city, string? state)
     {
         var names = new HashSet<string>();
-        if (gazetteer.TryGet(city, state) is { } index)
-            foreach (var s in index.Data.Streets) names.Add(StreetGeocoder.Normalize(s.Name));
+        foreach (var town in gazetteer.RegionTowns(city, state) ?? (city is null || state is null ? [] : [new Town(city, state)]))
+            if (gazetteer.TryGet(town.City, town.State) is { } index)
+                foreach (var s in index.Data.Streets) names.Add(StreetGeocoder.Normalize(s.Name));
         foreach (var place in config.GetSection("Geocoding:Places").Get<LocalPlace[]>() ?? [])
             if (!string.IsNullOrWhiteSpace(place.Street)) names.Add(StreetGeocoder.Normalize(place.Street));
         names.RemoveWhere(n => n.Length == 0 || char.IsDigit(n[0]));
@@ -295,7 +299,8 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
         // list is cut to fit the context window (about 3.5 characters a token, leaving room for
         // the transcript and the answer).
         var budget = (numCtx - 1500) * 7 / 2 - prompt.Length;
-        var names = gazetteer.TryGet(city, state)?.Data.Streets.Select(s => s.Name)
+        // Every street of a whole region would not fit, so it gets the names of its towns.
+        var names = gazetteer.RegionTowns(city, state)?.Select(t => t.City).ToList() ?? gazetteer.TryGet(city, state)?.Data.Streets.Select(s => s.Name)
             .Where(n => n.Length > 0 && !char.IsDigit(n[0])).Distinct().Order().ToList() ?? [];
         var places = (config.GetSection("Geocoding:Places").Get<LocalPlace[]>() ?? [])
             .SelectMany(p => p.Aliases.Prepend(p.Name).Append(p.Street ?? "")).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();

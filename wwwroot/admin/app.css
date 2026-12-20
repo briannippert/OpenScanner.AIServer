@@ -18,7 +18,7 @@ body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: 
 a { color: var(--accent); }
 h3 { font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 code, .mono { font-family: var(--mono); font-size: 12px; }
-code { background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+code { overflow-wrap: anywhere; background: var(--raised); padding: 1px 5px; border-radius: 4px; }
 .spacer { flex: 1; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -153,7 +153,10 @@ audio { margin-bottom: 16px; width: 100%; max-width: 600px; display: block; }
 .corrections del { color: var(--bad); }
 .corrections ins { color: var(--ok); text-decoration: none; }
 .toolbar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.toolbar button { display: inline-flex; align-items: center; gap: 8px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.panel-head h3 { margin: 0; }
+#towns-panel { margin-top: 24px; }
+.panel-head button, .toolbar button { display: inline-flex; align-items: center; gap: 8px; }
 .versions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .tag { font: 600 12px/1.5 var(--mono); padding: 3px 8px; border-radius: var(--r-sm); background: var(--border-strong); }
 .tag.new { background: var(--warn); color: #000; }
