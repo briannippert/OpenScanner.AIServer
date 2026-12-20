@@ -17,6 +17,7 @@
     <symbol id="i-location" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7m0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5"/></symbol>
     <symbol id="i-models" viewBox="0 0 24 24"><path d="M2 20h20v-4H2zm2-3h2v2H4zM2 4v4h20V4zm4 3H4V5h2zm-4 7h20v-4H2zm2-3h2v2H4z"/></symbol>
     <symbol id="i-test" viewBox="0 0 24 24"><path d="M7 18h2V6H7zm4 4h2V2h-2zm-8-8h2v-4H3zm12 4h2V6h-2zm4-8v4h2v-4z"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M15 6H3v2h12zm0 4H3v2h12zM3 16h8v-2H3zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6z"/></symbol>
     <symbol id="i-logs" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2m-5 14H7v-2h7zm3-4H7v-2h10zm0-4H7V7h10z"/></symbol>
     <symbol id="i-update" viewBox="0 0 24 24"><path d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99M17 19H7V5h10zm-1-6h-3V8h-2v5H8l4 4z"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 18h18v-2H3zm0-5h18v-2H3zm0-7v2h18V6z"/></symbol>
@@ -35,6 +36,7 @@
     <nav id="tabs" aria-label="Primary navigation">
       <button id="nav-toggle" type="button" aria-label="Collapse menu" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="#i-menu-open"/></svg><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <button data-tab="status" title="Status"><svg class="icon" aria-hidden="true"><use href="#i-status"/></svg><span>Status</span></button>
+      <button data-tab="queue" title="Queue"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button>
       <button data-tab="test" title="Test"><svg class="icon" aria-hidden="true"><use href="#i-test"/></svg><span>Test</span></button>
       <h2>Settings</h2>
       <button data-tab="Transcription" title="Transcription"><svg class="icon" aria-hidden="true"><use href="#i-transcription"/></svg><span>Transcription</span></button>
@@ -49,6 +51,17 @@
       <h2 id="page-title"></h2>
       <section id="tab-status" class="tab active">
         <div id="status-cards" class="cards"></div>
+      </section>
+
+      <section id="tab-queue" class="tab">
+        <div id="queue-error" class="alert bad" role="status" hidden></div>
+        <div class="panel"><div class="panel-head"><h3>Transcription</h3><span id="queue-transcription-count" class="muted small"></span></div>
+          <div class="scroll"><table id="queue-transcription"></table></div></div>
+        <div class="panel"><div class="panel-head"><h3>LLM analysis</h3><span id="queue-llm-count" class="muted small"></span></div>
+          <p class="muted small">The model answers one request at a time. One call can need several: a correction, its analysis, then an address.</p>
+          <div class="scroll"><table id="queue-llm"></table></div></div>
+        <div class="panel"><div class="panel-head"><h3>Last 100 requests</h3><span id="queue-recent-count" class="muted small"></span></div>
+          <div class="scroll"><table id="queue-recent"></table></div></div>
       </section>
 
       <section id="tab-settings" class="tab">

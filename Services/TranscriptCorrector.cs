@@ -104,9 +104,9 @@ public sealed partial class TranscriptCorrector(AddressExtractor llm, Gazetteer 
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Correction:TimeoutSeconds", 15), 1, 300)));
+            deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Correction:TimeoutSeconds", 60), 1, 300)));
             var numCtx = Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768);
-            using var result = await llm.GenerateAsync(SystemPrompt(city, state, numCtx), "Transcript:\n" + text,
+            using var result = await llm.GenerateAsync("correction", SystemPrompt(city, state, numCtx), "Transcript:\n" + text,
                 Schema, 512, deadline.Token, numCtx);
             var proposed = ParseCorrections(result.RootElement);
             if (proposed.Count > MaxModelCorrections)
