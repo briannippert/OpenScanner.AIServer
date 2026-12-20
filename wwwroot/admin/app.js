@@ -74,6 +74,7 @@ function showTab(name) {
   $('#towns-panel').hidden = name !== 'Location';
   if (name === 'Location') loadTowns();
   if (name === 'status') loadStatus();
+  if (name === 'queue') loadQueue();
   if (name === 'models') loadModels();
   if (name === 'test') loadTestModels();
   if (name === 'logs') loadLogs(true);
@@ -153,6 +154,58 @@ async function loadStatus() {
             el('dt', {}, `${g.city}, ${g.state}`),
             el('dd', {}, `${g.streets} streets, ${g.places} places · ${new Date(g.fetchedAt).toLocaleDateString()}`)]))
         : el('p', { class: 'muted' }, 'None loaded yet.')));
+}
+
+// ---- queue -----------------------------------------------------------------
+
+const jobNames = {
+  transcription: 'Transcription', correction: 'Transcript correction', analysis: 'Call analysis',
+  analysis_context: 'Call analysis with history', incident_summary: 'Incident summary', incident_summary_retry: 'Incident summary, second try',
+  address: 'Address lookup', geocode_choice: 'Choosing a map match',
+};
+const outcomes = {
+  ok: ['ok', 'done'], gave_up: ['bad', 'gave up waiting'], timeout: ['bad', 'timed out'], error: ['bad', 'failed'],
+};
+const seconds = ms => `${(ms / 1000).toFixed(1)} s`;
+
+function queueTable(target, count, items) {
+  const running = items.filter(i => i.running).length;
+  $(count).textContent = `${running} running · ${items.length - running} waiting`;
+  $(target).replaceChildren(
+    el('tr', {}, ['Request', 'Model', 'State', 'Waited', 'Running'].map(h => el('th', {}, h))),
+    ...(items.length ? items.map(i => el('tr', {},
+      el('td', {}, jobNames[i.job] || i.job), el('td', { class: 'num' }, i.model || ''),
+      el('td', {}, el('span', { class: 'pill ' + (i.running ? 'ok' : 'warn') }, i.running ? 'running' : 'waiting')),
+      el('td', { class: 'num' }, seconds(i.waitMs)), el('td', { class: 'num' }, i.running ? seconds(i.runMs) : '')))
+      : [el('tr', {}, el('td', { colspan: '5', class: 'muted' }, 'Nothing running or waiting.'))]));
+}
+
+let queueLoading = false;
+async function loadQueue() {
+  if (queueLoading) return;
+  queueLoading = true;
+  try {
+    const q = await api('/queue');
+    $('#queue-error').hidden = true;
+    queueTable('#queue-transcription', '#queue-transcription-count', q.transcription);
+    queueTable('#queue-llm', '#queue-llm-count', q.llm);
+    const failed = q.recent.filter(r => r.outcome !== 'ok').length;
+    $('#queue-recent-count').textContent = q.recent.length ? `${failed} of ${q.recent.length} did not finish` : '';
+    $('#queue-recent').replaceChildren(
+      el('tr', {}, ['Finished', 'Request', 'Model', 'Result', 'Waited', 'Ran'].map(h => el('th', {}, h))),
+      ...(q.recent.length ? q.recent.map(r => {
+        const [cls, label] = outcomes[r.outcome] || ['', r.outcome];
+        return el('tr', {},
+          el('td', { class: 'num' }, new Date(r.at).toLocaleTimeString()), el('td', {}, jobNames[r.job] || r.job),
+          el('td', { class: 'num' }, r.model || ''), el('td', { class: cls }, label),
+          el('td', { class: 'num' }, seconds(r.waitMs)), el('td', { class: 'num' }, seconds(r.runMs)));
+      }) : [el('tr', {}, el('td', { colspan: '6', class: 'muted' }, 'No requests since the server started.'))]));
+  } catch (e) {
+    $('#queue-error').hidden = false;
+    $('#queue-error').textContent = 'Could not load the queue: ' + e.message;
+  } finally {
+    queueLoading = false;
+  }
 }
 
 // ---- settings ----------------------------------------------------------------
@@ -575,6 +628,7 @@ $('#update-chip').addEventListener('click', () => showTab('update'));
 
 // ---- start -----------------------------------------------------------------
 
+setInterval(() => { if (currentTab === 'queue' && !document.hidden) loadQueue(); }, 1000);
 setInterval(() => { if (currentTab === 'status' && !document.hidden) loadStatus(); }, 5000);
 setInterval(() => { if (currentTab !== 'status' && !document.hidden) api('/status').then(showHeader, showOffline); }, 15000);
 

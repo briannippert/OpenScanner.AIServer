@@ -38,6 +38,7 @@ jobs:
               python3 tests/test_gazetteer.py
               python3 tests/test_model_switch.py
               python3 tests/test_admin.py
+              python3 tests/test_queue.py
               python3 tests/test_correction.py
               python3 tests/test_fire_terms.py
           - name: Installer, self-update and evaluation tooling

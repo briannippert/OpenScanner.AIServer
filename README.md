@@ -238,6 +238,7 @@ Open the server's address in a browser (for example `http://192.168.1.100:8090/`
 | Tab | What it does |
 |---|---|
 | **Status** | Transcription readiness and loaded models, CPU/GPU and live VRAM use, Ollama reachability and loaded models, street lists |
+| **Queue** | What is running and waiting right now for transcription and for the LLM, refreshed every second, and how long each of the last 100 requests waited and ran. A request marked *gave up waiting* reached its time limit before its turn, so the model is getting more work than it can do. Shows no transcript text |
 | **Transcription**, **LLM**, **Location** | Edit settings, including the known-places list. Changes are validated, written to `config/appsettings.json` (the previous file is kept as `appsettings.json.prev`), and take effect without a restart |
 | **Location → Street lists** | **Refresh from OpenScanner** reads the towns your OpenScanner channels cover (set **OpenScanner URL** first) and downloads each one's street and business list, retrying when OpenStreetMap's server is busy. These towns are loaded at every start. For a channel covering many towns, add a **Region**: its name is the channel's city in OpenScanner (such as `Seacoast`), and it covers the towns you list or, without a list, those of the state within some miles of a center town, less any you exclude. A call there is located in the town it names, or the only one that has its street |
 | **Models** | Download Whisper and Parakeet models from a fixed catalog, delete unused ones, and pull Ollama models, with progress |
@@ -294,7 +295,7 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 |---|---|---|
 | `Correction:Enabled` | `true` | Correct transcripts by default. |
 | `Correction:KnownFixes` | `[]` | `[{"From": "File One", "To": "Fire Alarm"}]`; whole-word, case-insensitive. |
-| `Correction:TimeoutSeconds` | `15` | Bounds the LLM call, including waiting behind other LLM calls. |
+| `Correction:TimeoutSeconds` | `60` | Bounds the LLM call, including waiting behind other LLM calls. Keep it well under the time the client waits for `/transcribe` (120 s in OpenScanner), which also covers the transcription. |
 | `Correction:TimeZone` | server's | IANA zone of the radio system (`America/New_York`), for matching spoken times. |
 
 ### `Address` (LLM)
@@ -877,6 +878,7 @@ for f in scripts/*.sh tests/*.sh; do bash -n "$f"; done
 python3 tests/test_address_endpoint.py    # endpoint contracts (v1 and v2), failure paths, Swagger, geocoding, caching
 python3 tests/test_model_switch.py        # switching Whisper models evicts the old one before loading
 python3 tests/test_admin.py               # settings UI API, live reload, and Parakeet routing (mock servers)
+python3 tests/test_queue.py               # the web UI's Queue page: running, waiting, finished and abandoned requests
 python3 tests/test_correction.py          # transcript correction: known fixes, LLM guards, failures
 python3 tests/test_fire_terms.py          # "fire alarm" as a radio name, response levels, alarm/fire support
 python3 tests/test_street_fallback.py     # building, street-repair and street-center fallbacks

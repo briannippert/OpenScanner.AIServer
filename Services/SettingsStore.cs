@@ -62,7 +62,7 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
         new("Correction:KnownFixes", "Transcription", "Known fixes", "fixes",
             "Applied to every transcript before the LLM, matching whole words, ignoring case. Also shown to the LLM as examples."),
         new("Correction:TimeoutSeconds", "Transcription", "Correction timeout (s)", "int",
-            "On timeout the transcript is returned with only the known fixes applied.", Default: 15, Min: 1, Max: 300),
+            "On timeout the transcript is returned with only the known fixes applied. Includes waiting for other LLM requests; keep it well under OpenScanner's own 120 s limit.", Default: 60, Min: 1, Max: 300),
 
         // LLM
         new("Address:OllamaUrl", "LLM", "Ollama URL", "url", Default: "http://127.0.0.1:11434/"),
