@@ -153,6 +153,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             if text == 'v2 route link':
                 # A link whose only shared evidence is a road number.
                 result.update(callType='traffic_stop', summary='Stop on Route 28.', relatedCallIndex=0)
+            if text == 'v2 radio id': result.update(callType='other', summary='Radio 864012 requests a tow.')
             if text == 'v2 bad index': result.update(callType='other', summary='Update.', relatedCallIndex=5)
             if text == 'v2 bad source': result.update(callType='other', summary='Update.', locationSource='elsewhere')
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -394,12 +395,12 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert value['location']['houseNumber'] == '123' and value['location']['geocode']['latitude'] == 38.9
         sent = v2_requests[-1]
         assert [h['text'] for h in sent['history']] == [older['text'], stop['text']], 'history sorted oldest first'
-        assert sent['history'][1] == {'index': 1, 'secondsBeforeCurrent': 60, 'speaker': 'Car 12 (radio 1201)',
-            'talkgroup': 'talkgroup 3', 'earlierCallType': 'traffic_stop', 'units': ['Car 12 (radio 1201)'],
+        assert sent['history'][1] == {'index': 1, 'secondsBeforeCurrent': 60, 'speaker': 'Car 12',
+            'earlierCallType': 'traffic_stop', 'units': ['Car 12'],
             'sharesUnitWithCurrent': True, 'earlierSummary': 'Traffic stop at 123 Main St.', 'text': stop['text']}
-        assert sent['history'][0]['units'] == ['radio 1'] and 'sharesUnitWithCurrent' not in sent['history'][0]
-        assert sent['current'] == {'speaker': 'Car 12 (radio 1201)', 'talkgroup': 'PD Main (talkgroup 3)',
-                                   'units': ['Car 12 (radio 1201)'], 'text': 'v2 on scene'}
+        # Unnamed radios are never shown to the model as IDs, only as whether the calls share one.
+        assert sent['history'][0] == {'index': 0, 'secondsBeforeCurrent': 360, 'differentUnits': True, 'text': older['text']}
+        assert sent['current'] == {'speaker': 'Car 12', 'talkgroup': 'PD Main', 'units': ['Car 12'], 'text': 'v2 on scene'}
         assert sent['serviceContext'] == 'police'
         count = len(geocode_calls) + len(place_calls)
         # Another car's stop: no shared radio, so nothing links it.
@@ -468,11 +469,26 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert status == 200 and value['relatedCallId'] == 'd1' and value['callType'] == 'traffic_stop', value
         assert value['locationSource'] == 'history' and value['location']['houseNumber'] == '123', value
         assert v2_requests[-1]['history'][0]['sharesUnitWithCurrent'] is True
-        assert v2_requests[-1]['current']['units'] == ['Car 12 (radio 864012)'], v2_requests[-1]['current']
+        assert v2_requests[-1]['current']['units'] == ['Car 12'], v2_requests[-1]['current']
         # From the chain alone, two calls cannot confirm an unnamed radio is a unit rather than a quiet console...
         unnamed = dict(dispatched, speakers=None)
         status, value = unit_v2(radio_call('v2 unit unlinked', '864012 → 1'), [unnamed])
-        assert value['relatedCallId'] is None and v2_requests[-1]['current']['units'] == ['radio 864012'], value
+        assert value['relatedCallId'] is None and 'units' not in v2_requests[-1]['current'], value
+        assert '864012' not in json.dumps(v2_requests[-1]), v2_requests[-1]
+        # Summaries stored before IDs were withheld are cleaned before the model can copy them.
+        for stored, cleaned in [
+                ('Radio 864012 requests a tow.', 'Unit requests a tow.'),
+                ('Dispatch advises radio 864012 to call 208.', 'Dispatch advises a unit to call 208.'),
+                ('197 (radio 864012) reports a stop.', '197 reports a stop.'),
+                ('Unit 864012 at 123 Main St.', 'Unit at 123 Main St.'),
+                ('Dispatch advises radio 7 is down.', 'Dispatch advises radio 7 is down.'),
+                ('Plate 5484289 at 1234 Main St.', 'Plate 5484289 at 1234 Main St.')]:
+            unit_v2(radio_call('v2 unit unlinked', '864012 → 1'),
+                    [dict(unnamed, summary=stored, text=unnamed['text'] + ' Radio 7 is down.')])
+            assert v2_requests[-1]['history'][0]['earlierSummary'] == cleaned, v2_requests[-1]['history'][0]
+        # An ID the model writes anyway is removed from the summary.
+        status, value = unit_v2(radio_call('v2 radio id', '864012 → 1'), [])
+        assert status == 200 and value['summary'] == 'Unit requests a tow.', value
         # ...but a busier history can: the console answers several radios, the unit is rarely heard.
         chatter = [radio_call(f'Radio check {n}.', f'8640{n}0 → 1', id=f'r{n}', timestamp=f'2026-11-28T14:02:0{n}Z')
                    for n in range(1, 6)]

@@ -49,6 +49,8 @@ public sealed class RadioUnits
         for (var i = 0; i < history.Count; i++)
             Read(i, history[i].SpeakerChain, history[i].SourceId, history[i].SourceAlias, history[i].Speakers);
 
+        Ids = heard.Values.SelectMany(ids => ids).ToHashSet();
+
         // A console answers everyone: it is heard alongside several different radios, or in most
         // calls alongside more than one.
         var calls = heard.Count;
@@ -84,9 +86,10 @@ public sealed class RadioUnits
             .Select(p => long.TryParse(p.Trim(), out var id) ? (long?)id : null)
             .OfType<long>();
 
-    /// <summary>"Engine 1 (radio 864250)" or "radio 864772".</summary>
-    public string Label(long id) => aliases.TryGetValue(id, out var alias) ? $"{alias} (radio {id})" : $"radio {id}";
+    /// <summary>Every radio ID in the request, consoles included.</summary>
+    public IReadOnlySet<long> Ids { get; }
 
+    /// <summary>The radio's name, or null when the client sent none.</summary>
     public string? Alias(long id) => aliases.GetValueOrDefault(id);
 
     /// <summary>Whether a confirmed field radio of the current call was heard in that history call.</summary>
