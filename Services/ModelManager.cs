@@ -39,13 +39,13 @@ public sealed class ModelManager(WhisperServerPool pool, IHttpClientFactory http
 
     public static readonly IReadOnlyList<CatalogModel> Catalog =
     [
+        W("large-v3-turbo-q5_0", 547, "Recommended default. Fast large Whisper; the most accurate on scanner audio in testing."),
         new("parakeet-tdt-0.6b-v2-q8_0", "parakeet", 629,
-            "Recommended default. English-only, about 3x faster than turbo. Built here from NVIDIA's checkpoint: " +
+            "English-only, about 3x faster than turbo. Built here from NVIDIA's checkpoint: " +
             "needs python3-venv and ~3.5 GB of downloads, takes about a minute.",
             "nvidia/parakeet-tdt-0.6b-v2", "convert"),
         P("parakeet-tdt-0.6b-v3-q8_0", 638, "Multilingual. Numbers come out as words, and it often skips a transmission's opening words."),
         P("parakeet-tdt-0.6b-v3-f16", 1198, "Multilingual v3, full precision."),
-        W("large-v3-turbo-q5_0", 547, "Fast large Whisper; the most accurate on scanner audio in testing."),
         W("large-v3-turbo-q8_0", 833, "Fast large Whisper, higher precision."),
         W("large-v3-turbo", 1549, "Fast large Whisper, full precision."),
         W("large-v3", 2951, "Most accurate Whisper; slow and needs ~4 GB of VRAM."),
