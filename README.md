@@ -307,6 +307,8 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
 | `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
+| `MaxHistoryCalls` | `10` | The most history calls a [`/v2/transmission`](#post-v2transmission) request may carry (1–50). More help link follow-ups but make each answer slower. OpenScanner reads this from `/health` and sends no more. |
+| `MaxHistoryCharacters` | `6000` | The most text those calls may carry in all (1,000–40,000). About 4 characters are a token, so raise `ContextWindowTokens` with it. |
 | `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
 | `ContextThink` | `false` | Turns on model thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
 | `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
@@ -565,7 +567,7 @@ curl http://localhost:8090/v2/transmission \
 | `transmission.talkgroupId`, `talkgroupAlias` | no | Talkgroup ID and name. |
 | `transmission.speakerChain` | no | Ordered speaker IDs within the call, such as `1201 → 1 → 1201`. |
 | `transmission.speakers` | no | The same radios as objects, `{ "id": 1201, "alias": "Car 12", "console": false }`, in key-up order (at most 32). `console` marks a dispatch console; null lets the server decide. Overrides `speakerChain` when sent. |
-| `history` | no | Up to 10 earlier calls, each with the fields above plus `id`, and optionally the `callType`, `summary`, `incidentStatus` and `address` an earlier analysis returned and the client's own `incidentId`. Combined text at most 6,000 characters. |
+| `history` | no | Earlier calls, by default up to 10 (see `MaxHistoryCalls`), each with the fields above plus `id`, and optionally the `callType`, `summary`, `incidentStatus` and `address` an earlier analysis returned and the client's own `incidentId`. Combined text at most 6,000 characters by default (`MaxHistoryCharacters`). `/health` reports both limits as `maxHistoryCalls` and `maxHistoryCharacters`. |
 | `service`, `defaultCity`, `defaultState` | no | As for [`/transmission`](#post-transmission). |
 
 Alias, ID and `callType` strings are at most 100 characters and `summary` at most 500, without control characters. A history timestamp may not be later than `transmission.timestamp`. History is ordered by timestamp when every call has one, and otherwise read oldest first as sent.

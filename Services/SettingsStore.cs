@@ -73,6 +73,12 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
         new("Address:ContextThink", "LLM", "Thinking on /v2", "bool", Default: false),
         new("Address:ThinkTokens", "LLM", "Thinking tokens", "int", Default: 2048, Min: 256, Max: 8192),
         new("Address:ContextWindowTokens", "LLM", "Context window (tokens)", "int", Default: 8192, Min: 4096, Max: 32768),
+        new("Address:MaxHistoryCalls", "LLM", "History calls", "int",
+            "The most earlier calls a /v2/transmission request may send as context. OpenScanner sends no more than this. More calls help link follow-ups but make each answer slower.",
+            Default: 10, Min: 1, Max: 50),
+        new("Address:MaxHistoryCharacters", "LLM", "History text (characters)", "int",
+            "The most text those calls may carry in all. About 4 characters are a token: keep it well inside the context window.",
+            Default: 6000, Min: 1000, Max: 40000),
         new("Address:TimeoutSeconds", "LLM", "Request timeout (s)", "int", Default: 120, Min: 1, Max: 600),
         new("Address:QueueTimeoutSeconds", "LLM", "Queue timeout (s)", "int", Default: 300, Min: 1, Max: 3600),
 

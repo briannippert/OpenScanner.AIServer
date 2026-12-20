@@ -364,8 +364,17 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
 /// <summary>Request checks and normalization for /v2/transmission.</summary>
 public static class TransmissionV2Validation
 {
-    public const int MaxHistory = 10;
-    public const int MaxHistoryTextLength = 6000;
+    public const int DefaultHistoryCalls = 10, MaxHistoryCalls = 50;
+    public const int DefaultHistoryCharacters = 6000, MaxHistoryCharacters = 40000;
+
+    /// <summary>
+    /// How much history a request may carry (Address:MaxHistoryCalls and Address:MaxHistoryCharacters).
+    /// More history gives the model more to link to, at the cost of a slower answer and, past
+    /// the context window, history the model never sees.
+    /// </summary>
+    public static (int Calls, int Characters) HistoryLimits(IConfiguration config) =>
+        (Math.Clamp(config.GetValue("Address:MaxHistoryCalls", DefaultHistoryCalls), 1, MaxHistoryCalls),
+         Math.Clamp(config.GetValue("Address:MaxHistoryCharacters", DefaultHistoryCharacters), 1000, MaxHistoryCharacters));
     private const int MaxLabelLength = 100;
     private const int MaxSummaryLength = 500;
     private const int MaxAddressLength = 200;
@@ -379,7 +388,7 @@ public static class TransmissionV2Validation
     /// ordered oldest first (by timestamp when every call has one, otherwise as given).
     /// </summary>
     public static string? Validate(TransmissionV2Request request, int maxTextLength,
-        out IReadOnlyList<HistoryCall> history)
+        (int Calls, int Characters) limits, out IReadOnlyList<HistoryCall> history)
     {
         history = [];
         var current = request.Transmission;
@@ -394,7 +403,7 @@ public static class TransmissionV2Validation
         var now = ParseTimestamp(current.Timestamp);
 
         var items = request.History ?? [];
-        if (items.Count > MaxHistory) return $"history may contain at most {MaxHistory} calls.";
+        if (items.Count > limits.Calls) return $"history may contain at most {limits.Calls} calls.";
         var total = 0;
         for (var i = 0; i < items.Count; i++)
         {
@@ -422,8 +431,8 @@ public static class TransmissionV2Validation
                 if (now is { } n && t > n) return $"{at} is later than the current transmission.";
             }
         }
-        if (total > MaxHistoryTextLength)
-            return $"history text must total at most {MaxHistoryTextLength} characters.";
+        if (total > limits.Characters)
+            return $"history text must total at most {limits.Characters} characters.";
         history = items.All(h => ParseTimestamp(h.Timestamp) is not null)
             ? items.OrderBy(h => ParseTimestamp(h.Timestamp)).ToList()
             : items.ToList();

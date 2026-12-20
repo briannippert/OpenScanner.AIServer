@@ -100,8 +100,9 @@ app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("v1/swagger.json", "OpenScanner API v1"));
 
-app.MapGet("/health", (WhisperServerPool pool, Gazetteer gazetteer) =>
+app.MapGet("/health", (WhisperServerPool pool, Gazetteer gazetteer, IConfiguration config) =>
 {
+    var history = TransmissionV2Validation.HistoryLimits(config);
     var ready = pool.IsReady();
     var hw = pool.Hardware;
     return Results.Ok(new
@@ -117,7 +118,9 @@ app.MapGet("/health", (WhisperServerPool pool, Gazetteer gazetteer) =>
         cpu = hw.Cpu,
         gpu = hw.Gpu,
         gpuMemoryMb = hw.GpuMemoryMb,
-        gazetteer = gazetteer.Status()
+        gazetteer = gazetteer.Status(),
+        maxHistoryCalls = history.Calls,
+        maxHistoryCharacters = history.Characters
     });
 })
 .WithName("GetHealth").WithTags("Server")
@@ -342,9 +345,10 @@ app.MapPost("/transmission", async (TransmissionRequest request, AddressExtracto
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 
 app.MapPost("/v2/transmission", async (TransmissionV2Request request, AddressExtractor extractor,
-    TransmissionAnalyzer analyzer, HttpContext context, ILogger<Program> logger) =>
+    TransmissionAnalyzer analyzer, HttpContext context, IConfiguration config, ILogger<Program> logger) =>
 {
-    if (TransmissionV2Validation.Validate(request, extractor.MaxTextLength, out var history) is { } error)
+    if (TransmissionV2Validation.Validate(request, extractor.MaxTextLength, TransmissionV2Validation.HistoryLimits(config),
+            out var history) is { } error)
         return Results.BadRequest(new ApiError(error));
     var service = LocationDefaults.NormalizeService(request.Service);
     if (!LocationDefaults.ValidService(service))
@@ -374,7 +378,7 @@ app.MapPost("/v2/transmission", async (TransmissionV2Request request, AddressExt
 })
 .WithName("ExtractTransmissionV2").WithTags("Transmission")
 .WithSummary("Extract incident metadata for the newest transmission using earlier calls as context")
-.WithDescription($"Like /transmission, but analyzes transmission.text with up to {TransmissionV2Validation.MaxHistory} earlier same-channel calls in history (combined text at most {TransmissionV2Validation.MaxHistoryTextLength:N0} characters) and the radio IDs/aliases of each call. Only the newest call is described; routine chatter still returns {{}}. A status update that continues an earlier call (\"Engine 1 on scene\" after Engine 1 was dispatched) inherits that call's type and, when no location is spoken, its location. Field radios (from speakers or speakerChain, consoles excluded) are linking evidence: a confirmed radio heard in both calls supports or makes a link, unless that unit cleared in between or the current call is a new dispatch. relatedCallId is the id of that history call, and locationSource is transmission, history or null. An inherited location is accepted only when it appears in that history call's text. History timestamps may not be later than the current call; history is ordered by timestamp when every call has one, otherwise taken oldest first as given. /transmission is unchanged.")
+.WithDescription($"Like /transmission, but analyzes transmission.text with earlier same-channel calls in history (by default up to {TransmissionV2Validation.DefaultHistoryCalls} calls with combined text of at most {TransmissionV2Validation.DefaultHistoryCharacters:N0} characters; /health reports the server's limits) and the radio IDs/aliases of each call. Only the newest call is described; routine chatter still returns {{}}. A status update that continues an earlier call (\"Engine 1 on scene\" after Engine 1 was dispatched) inherits that call's type and, when no location is spoken, its location. Field radios (from speakers or speakerChain, consoles excluded) are linking evidence: a confirmed radio heard in both calls supports or makes a link, unless that unit cleared in between or the current call is a new dispatch. relatedCallId is the id of that history call, and locationSource is transmission, history or null. An inherited location is accepted only when it appears in that history call's text. History timestamps may not be later than the current call; history is ordered by timestamp when every call has one, otherwise taken oldest first as given. /transmission is unchanged.")
 .Produces<TransmissionV2Response>()
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 
