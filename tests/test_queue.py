@@ -144,11 +144,11 @@ with tempfile.TemporaryFile(mode='w+') as log, ThreadPoolExecutor(8) as threads:
         hold_file.touch()
         clips = [threads.submit(transcribe, 'false') for _ in range(3)]
         wait_for(lambda: [i['running'] for i in queue()['transcription']] == [True, False, False], 'one clip running, two waiting')
-        waiting = queue()['transcription'][1]['id']
+        waiting = {i['id'] for i in queue()['transcription'][1:]}  # sent together, so any of them may run first
         hold_file.unlink()
         assert all(f.result()[0] == 200 for f in clips)
         q = queue()
-        done = [r for r in q['recent'] if r['job'] == 'transcription' and r['id'] >= waiting]
+        done = [r for r in q['recent'] if r['id'] in waiting]
         assert q['transcription'] == [] and len(done) == 2 and all(r['outcome'] == 'ok' and r['waitMs'] > 0 for r in done), q
         assert 'SECRET' not in json.dumps(q), q
         print('PASS: transcriptions queue per speech model instance, and no transcript text is shown')
