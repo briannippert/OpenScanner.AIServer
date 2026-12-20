@@ -1,0 +1,64 @@
+site_name: OpenScanner AI Server
+site_description: How OpenScanner AI Server turns radio transmissions into transcripts, incidents and map pins.
+site_url: https://briannippert.github.io/OpenScanner.AIServer/
+repo_url: https://github.com/briannippert/OpenScanner.AIServer
+repo_name: briannippert/OpenScanner.AIServer
+edit_uri: edit/main/docs/
+copyright: OpenScanner AI Server is MIT licensed.
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  font:
+    text: Inter
+    code: Roboto Mono
+  palette:
+    # The app itself is dark-only, so dark is the default here too.
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - stylesheets/openscanner.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.keys
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - How it works: how-it-works.md
+  - Accuracy and speed: accuracy.md
+  - OpenScanner: https://briannippert.github.io/OpenScanner/
