@@ -11,6 +11,8 @@ Unlike a per-clip `whisper-cli` invocation, this server keeps models **resident 
 > Formerly **OpenScanner.WhisperServer**. Existing installs are migrated automatically: running the
 > installer replaces the old `openscanner-whisper` service with `openscanner-ai`.
 
+**[See how a transmission is processed, step by step](https://briannippert.github.io/OpenScanner.AIServer/)**
+
 ## Contents
 
 - [Quick start](#quick-start)
