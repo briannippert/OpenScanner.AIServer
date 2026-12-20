@@ -58,6 +58,15 @@ journalctl -u openscanner-ai -f    # follow logs
 
 Run the same command again. It installs the latest release and keeps your settings, port, and models. The service keeps running on the old release until the new one is ready, and if the new release does not stay up, the previous one is put back.
 
+### Updating
+
+The server checks GitHub for a new release every 30 minutes and shows an **UPDATE** button in the web UI when there is one. Nothing is installed until you click **Update** on the **Software Update** page. The server then downloads the release, verifies it against the release's `SHA256SUMS`, and restarts into it; settings and models are kept. If the new release does not stay up, the previous one is restored and the page says so.
+
+Re-running the quick-start command also updates, and is needed:
+
+- once, on an install from before this feature, whose service cannot update itself yet;
+- when a release moves to a newer whisper.cpp and this machine uses a `whisper-server` compiled on it (always the case with an NVIDIA GPU). The update page refuses the update and says so, because only the installer can rebuild it.
+
 ### Upgrading from a git-clone install
 
 Earlier versions were built from a checkout by `scripts/install_service.sh`. The installer detects that kind of install and migrates it: it moves the Whisper models out of the checkout, carries over the port and any settings you changed in the checkout's `appsettings.json`, and replaces the service. Run the quick-start command, or run `./scripts/install_service.sh` from the old checkout, which now does the same thing. Afterwards the checkout is no longer used and can be deleted.
@@ -119,6 +128,7 @@ Everything lives under `/opt/openscanner-ai` (set `OPENSCANNER_AI_HOME` to use a
 |---|---|---|
 | `app/` | The release: the self-contained server, the prebuilt `whisper-server` and `parakeet-server`, and the install scripts | Replaced |
 | `app.prev/` | The previous release, kept for rollback | Replaced |
+| `bin/` | `update_on_start.sh`, which the service runs at startup to apply an update from the web UI | Replaced by the installer |
 | `config/appsettings.json` | Your settings, layered over the release's defaults | Kept |
 | `whisper/models/` | Downloaded Whisper and Parakeet models | Kept |
 | `data/gazetteer/` | Downloaded street and business lists, one file per city | Kept, refreshed monthly |
@@ -220,7 +230,7 @@ If a `whisper-server` process exits unexpectedly, the next request for that mode
 
 ## Settings web UI
 
-Open the server's address in a browser (for example `http://192.168.1.100:8090/`, which redirects to `/admin/`). It has these tabs:
+Open the server's address in a browser (for example `http://192.168.1.100:8090/`, which redirects to `/admin/`). It uses OpenScanner's design and has these pages:
 
 | Tab | What it does |
 |---|---|
@@ -229,6 +239,7 @@ Open the server's address in a browser (for example `http://192.168.1.100:8090/`
 | **Models** | Download Whisper and Parakeet models from a fixed catalog, delete unused ones, and pull Ollama models, with progress |
 | **Test** | Upload a clip and transcribe it with one or two models side by side, with timings |
 | **Logs** | The server's recent log entries (the last 2,000), with level and text filters |
+| **Software Update** | The running version, and one-click updates to the latest release (see [Updating](#updating)) |
 
 There is no login: like the rest of the API, the UI trusts your network, so don't expose the port to the internet. To limit what a visitor could do, the UI cannot change binary paths, the models directory or the port (re-run the installer for those), it can only download models from its built-in catalog, and its API refuses requests from other websites. A setting overridden by an environment variable is shown as locked.
 
@@ -860,6 +871,7 @@ python3 tests/test_fire_terms.py          # "fire alarm" as a radio name, respon
 python3 tests/test_street_fallback.py     # building, street-repair and street-center fallbacks
 python3 tests/test_gazetteer.py           # city street/business lists: repair, intersections, businesses, caching
 python3 tests/test_ollama_setup.py        # installer: Ollama provisioning, install, update, rollback, migration
+python3 tests/test_update.py              # self-update from the web UI: download, checksum, swap, rollback (mock GitHub)
 python3 tests/test_eval_tools.py          # evaluation scripts: case builder, v2 requests, scoring, grounding
 ```
 

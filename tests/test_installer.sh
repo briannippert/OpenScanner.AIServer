@@ -116,6 +116,32 @@ test -d "$HOME_DIR/app.failed" || fail "Failed release was not kept for inspecti
 log_success "Broken release rolled back."
 
 # ---------------------------------------------------------------
+log_info "Step 4b: A release staged by the web UI is swapped in, or rolled back, by the unit itself..."
+# What UpdateService leaves behind before it exits; the download side is in test_update.py.
+stage_update() {
+    rm -rf "$HOME_DIR/update"
+    mkdir -p "$HOME_DIR/update/staging"
+    tar -xzf "$TARBALL" -C "$HOME_DIR/update/staging"
+    echo "$1" > "$HOME_DIR/update/staging/openscanner-ai/VERSION"
+    [ "$2" = good ] || printf '#!/bin/sh\nexit 1\n' > "$HOME_DIR/update/staging/openscanner-ai/server/OpenScanner.AIServer"
+    echo ready > "$HOME_DIR/update/state"
+    # The server exits on its own after staging; Restart=always must bring it back.
+    sudo systemctl kill openscanner-ai
+}
+wait_state_cleared() {
+    for _ in $(seq 1 60); do [ -e "$HOME_DIR/update/state" ] || return 0; sleep 1; done
+    return 1
+}
+stage_update staged-good good
+wait_state_cleared || fail "The staged release was never confirmed."
+[ "$(cat "$HOME_DIR/app/VERSION")" = "staged-good" ] || fail "The staged release was not swapped in."
+stage_update staged-bad bad
+wait_state_cleared || fail "The broken staged release was never rolled back."
+[ "$(cat "$HOME_DIR/app/VERSION")" = "staged-good" ] || fail "The staged release was not rolled back."
+health "$PORT" > /dev/null || fail "Server did not answer after the staged rollback."
+log_success "Staged releases are swapped in and rolled back without root."
+
+# ---------------------------------------------------------------
 log_info "Step 5: Uninstall keeps settings and models..."
 "$HOME_DIR/app/scripts/uninstall.sh" || fail "uninstall.sh failed."
 systemctl is-active --quiet openscanner-ai && fail "Service is still active after uninstall."

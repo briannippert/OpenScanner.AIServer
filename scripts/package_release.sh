@@ -13,7 +13,7 @@
 #     whisper/           portable CPU build of whisper-server and parakeet-server (see build_whisper.sh)
 #     native/            parakeet-server's source, for build_whisper.sh on machines that build their own
 #     scripts/           install.sh, apply_update.sh, uninstall.sh, build_whisper.sh, setup_ollama.sh,
-#                        convert_parakeet.sh
+#                        convert_parakeet.sh, update_on_start.sh
 #
 # --whisper-dir points at the output of build_whisper.sh for the *same*
 # architecture. Without it the tarball ships no whisper-server and the installer
@@ -72,7 +72,7 @@ fi
 
 mkdir -p "$APP/scripts" "$APP/native"
 cp -r "$ROOT/native/parakeet-server" "$APP/native/parakeet-server"
-for s in install.sh apply_update.sh uninstall.sh build_whisper.sh setup_ollama.sh convert_parakeet.sh; do
+for s in install.sh apply_update.sh uninstall.sh build_whisper.sh setup_ollama.sh convert_parakeet.sh update_on_start.sh; do
     install -m 755 "$ROOT/scripts/$s" "$APP/scripts/$s"
 done
 if [ -f "$ROOT/LICENSE" ]; then cp "$ROOT/LICENSE" "$APP/"; fi

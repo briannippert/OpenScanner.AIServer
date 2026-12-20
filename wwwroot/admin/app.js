@@ -63,7 +63,11 @@ let currentTab = 'status';
 
 function showTab(name) {
   currentTab = name;
-  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === name);
+  $('#page-title').textContent = $(`#tabs [data-tab="${name}"]`).title;
+  for (const b of document.querySelectorAll('#tabs [data-tab]')) {
+    b.classList.toggle('active', b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
   const section = settingsGroups.has(name) ? 'settings' : name;
   for (const s of document.querySelectorAll('.tab')) s.classList.toggle('active', s.id === 'tab-' + section);
   if (settingsGroups.has(name)) renderSettings();
@@ -71,24 +75,46 @@ function showTab(name) {
   if (name === 'models') loadModels();
   if (name === 'test') loadTestModels();
   if (name === 'logs') loadLogs(true);
+  if (name === 'update') loadUpdate();
   history.replaceState(null, '', '#' + name);
 }
 
-for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
+for (const b of document.querySelectorAll('#tabs [data-tab]')) b.addEventListener('click', () => showTab(b.dataset.tab));
+
+// The menu's width is remembered, as in OpenScanner.
+function setMenu(expanded) {
+  $('#tabs').classList.toggle('collapsed', !expanded);
+  $('#nav-toggle').setAttribute('aria-expanded', expanded);
+  $('#nav-toggle').setAttribute('aria-label', expanded ? 'Collapse menu' : 'Expand menu');
+}
+setMenu(localStorage.getItem('menuExpanded') !== 'false');
+$('#nav-toggle').addEventListener('click', () => {
+  const expanded = $('#tabs').classList.contains('collapsed');
+  localStorage.setItem('menuExpanded', expanded);
+  setMenu(expanded);
+});
 
 // ---- status ----------------------------------------------------------------
 
-function showVersion(s) {
+function showHeader(s) {
+  $('#version').hidden = $('#engine-chip').hidden = false;
   $('#version').textContent = `v${(s.version || '').split('+')[0]} · up ${duration(s.uptimeSeconds)}`;
+  flash($('#engine-chip'), s.transcription.ready ? 'ENGINE READY' : 'ENGINE NOT READY', 'pill ' + (s.transcription.ready ? 'ok' : 'bad'));
+}
+
+function showOffline() {
+  $('#engine-chip').hidden = false;
+  flash($('#engine-chip'), 'SERVER OFFLINE', 'pill bad');
 }
 
 async function loadStatus() {
   let s;
   try { s = await api('/status'); } catch (e) {
+    showOffline();
     $('#status-cards').replaceChildren(el('div', { class: 'card bad' }, 'Could not load status: ' + e.message));
     return;
   }
-  showVersion(s);
+  showHeader(s);
   const t = s.transcription;
   const state = (ok, yes, no) => el('span', { class: 'pill ' + (ok ? 'ok' : 'bad') }, ok ? yes : no);
   const gpu = s.gpuMemory;
@@ -227,13 +253,16 @@ function fixesEditor(def, fixes) {
       onclick: () => { rows.push({ From: '', To: '' }); render(); commit(); } }, 'Add fix'));
 }
 
+// Editors that need the full width, below their label.
+const wideTypes = new Set(['text', 'places', 'fixes', 'path']);
+
 function renderSettings(errors = {}) {
   const group = currentTab;
   $('#settings-file').textContent = settingsFile;
   $('#settings-fields').replaceChildren(...settings.filter(d => d.group === group).map(def =>
-    el('div', { class: 'field' + (edits.has(def.key) ? ' changed' : ''), 'data-key': def.key },
+    el('div', { class: 'field' + (wideTypes.has(def.type) ? ' wide' : '') + (edits.has(def.key) ? ' changed' : ''), 'data-key': def.key },
       el('label', {}, def.label),
-      el('div', {}, input(def)),
+      el('div', { class: 'control' }, input(def)),
       def.help && el('div', { class: 'help' }, def.help),
       def.lockedBy && el('div', { class: 'locked' }, `Set by ${def.lockedBy}; change it there.`),
       !def.editable && !def.lockedBy && el('div', { class: 'help' }, 'Set by the installer; re-run it to change.'),
@@ -409,13 +438,107 @@ async function loadLogs(reset = false) {
 $('#log-level').addEventListener('change', () => loadLogs(true));
 $('#log-filter').addEventListener('input', () => loadLogs(true));
 
+// ---- software update -------------------------------------------------------
+
+let update = null;        // the last snapshot from the server
+let updateTimer = null;
+let restartingFrom = null; // the server instance that is about to exit
+
+function since(iso) {
+  if (!iso) return 'Not checked yet';
+  const mins = Math.floor((Date.now() - new Date(iso)) / 60000);
+  if (mins < 1) return 'Checked just now';
+  const [n, unit] = mins < 60 ? [mins, 'minute'] : mins < 1440 ? [Math.floor(mins / 60), 'hour'] : [Math.floor(mins / 1440), 'day'];
+  return `Checked ${n} ${unit}${n === 1 ? '' : 's'} ago`;
+}
+
+function renderUpdate() {
+  const u = update;
+  const waiting = restartingFrom !== null;
+  const busy = waiting || u.state === 'updating' || u.state === 'restarting';
+  const updatedTo = sessionStorage.getItem('updatedTo');
+
+  $('#update-chip').hidden = !u.updateAvailable || busy;
+  $('#tabs [data-tab="update"]').classList.toggle('badge', u.updateAvailable);
+  $('#update-version').textContent = u.currentVersion;
+  $('#update-commit').textContent = u.currentCommit || '—';
+  $('#update-current').textContent = `current ${u.currentVersion}${u.currentCommit ? ` (${u.currentCommit.slice(0, 8)})` : ''}`;
+  $('#update-arrow').hidden = $('#update-latest').hidden = !u.latestTag;
+  $('#update-latest').textContent = `latest ${u.latestTag}`;
+  $('#update-latest').classList.toggle('new', u.updateAvailable);
+  $('#update-checked').textContent = since(u.lastCheckedUtc);
+  $('#update-notes').hidden = !/^https?:/.test(u.releaseUrl || '');
+  $('#update-notes').href = u.releaseUrl || '';
+
+  const checking = u.state === 'checking';
+  $('#update-check').disabled = busy || checking;
+  $('#update-check span').textContent = checking ? 'Checking…' : 'Check now';
+  $('#update-start').disabled = busy || !!u.unsupported || !u.updateAvailable;
+  $('#update-start span').textContent = waiting || u.state === 'restarting' ? 'Restarting…'
+    : u.state === 'updating' ? 'Updating…'
+    : !u.updateAvailable ? (u.latestTag ? 'Up to date' : 'No update')
+    : u.state === 'failed' ? 'Retry' : `Update to ${u.latestTag}`;
+
+  const [text, tone] = waiting || u.state === 'restarting'
+      ? ['Update downloaded and verified. The server is restarting; this page reconnects automatically.', 'info']
+    : u.error ? [u.error, u.state === 'failed' ? 'bad' : 'warn']
+    : u.unsupported ? [u.unsupported, 'info']
+    : updatedTo ? [`Updated to ${updatedTo}.`, 'ok']
+    : [null, ''];
+  $('#update-alert').hidden = !text;
+  flash($('#update-alert'), text || '', 'alert ' + tone);
+
+  const log = $('#update-log');
+  log.textContent = u.log.length ? u.log.join('\n') : 'No output yet.';
+  log.classList.toggle('bad', u.state === 'failed');
+  log.scrollTop = log.scrollHeight;
+}
+
+async function loadUpdate() {
+  clearTimeout(updateTimer);
+  let offline = false;
+  try { update = await api('/update'); } catch { offline = true; }
+  if (update) {
+    if (!offline && update.state === 'restarting') restartingFrom = update.instance;
+    if (!offline && restartingFrom !== null && update.instance !== restartingFrom) {
+      // Load the new release's page. If it was rolled back, the server says so itself.
+      if (update.state !== 'failed') sessionStorage.setItem('updatedTo', update.currentVersion);
+      location.reload();
+      return;
+    }
+    renderUpdate();
+  }
+  const active = restartingFrom !== null || update && ['updating', 'checking'].includes(update.state);
+  updateTimer = setTimeout(loadUpdate, active ? 1000 : 60000);
+}
+
+$('#update-check').addEventListener('click', async () => {
+  sessionStorage.removeItem('updatedTo');
+  update = { ...update, state: 'checking' };
+  renderUpdate();
+  try { update = await api('/update/check', { method: 'POST' }); } catch (e) { update = { ...update, state: 'idle', error: e.message }; }
+  renderUpdate();
+});
+
+$('#update-start').addEventListener('click', async () => {
+  sessionStorage.removeItem('updatedTo');
+  if (edits.size && !confirm('You have unsaved settings. Update and discard them?')) return;
+  edits.clear();
+  try { await api('/update/start', { method: 'POST' }); } catch (e) { alert(e.message); }
+  loadUpdate();
+});
+
+$('#update-chip').addEventListener('click', () => showTab('update'));
+
 // ---- start -----------------------------------------------------------------
 
 setInterval(() => { if (currentTab === 'status' && !document.hidden) loadStatus(); }, 5000);
+setInterval(() => { if (currentTab !== 'status' && !document.hidden) api('/status').then(showHeader, showOffline); }, 15000);
 
 (async () => {
   try { await loadSettings(); } catch (e) { console.error(e); }
-  api('/status').then(showVersion, () => {});
+  api('/status').then(showHeader, showOffline);
+  loadUpdate();
   const initial = location.hash.slice(1);
-  showTab([...document.querySelectorAll('#tabs button')].some(b => b.dataset.tab === initial) ? initial : 'status');
+  showTab([...document.querySelectorAll('#tabs [data-tab]')].some(b => b.dataset.tab === initial) ? initial : 'status');
 })();

@@ -71,7 +71,8 @@ if [ "$PURGE" = true ]; then
     rm -rf "$HOME_DIR"
     log_success "OpenScanner AI Server and all of its files removed."
 else
-    rm -rf "$HOME_DIR/app" "$HOME_DIR/app.prev" "$HOME_DIR/app.failed" "$HOME_DIR/staging"
+    rm -rf "$HOME_DIR/app" "$HOME_DIR/app.prev" "$HOME_DIR/app.failed" "$HOME_DIR/staging" \
+        "$HOME_DIR/update" "$HOME_DIR/bin"
     log_success "OpenScanner AI Server removed."
     if [ -d "$HOME_DIR" ]; then
         echo "Your settings and Whisper models are kept in $HOME_DIR."
