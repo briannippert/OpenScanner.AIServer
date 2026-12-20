@@ -144,10 +144,11 @@ with tempfile.TemporaryFile(mode='w+') as log:
 
         status, value = call('PUT', '/admin/api/settings', {'values': {
             'Whisper:DefaultModel': 'missing', 'Whisper:UseGpu': True, 'Whisper:WhisperServerBinary': '/bin/sh',
-            'Whisper:Threads': -1, 'Nope': 1, 'Address:OllamaUrl': 'file:///etc', 'Geocoding:Places': [{'Name': 'x'}]}})
+            'Whisper:Threads': -1, 'Nope': 1, 'Address:OllamaUrl': 'file:///etc', 'Geocoding:Places': [{'Name': 'x'}],
+            'Geocoding:Regions': [{'Name': 'Seacoast', 'Center': 'Exeter', 'State': 'NH', 'Miles': 500}]}})
         check(status == 400 and set(value['errors']) == {
             'Whisper:DefaultModel', 'Whisper:UseGpu', 'Whisper:WhisperServerBinary', 'Whisper:Threads', 'Nope',
-            'Address:OllamaUrl', 'Geocoding:Places'}, (status, value))
+            'Address:OllamaUrl', 'Geocoding:Places', 'Geocoding:Regions'}, (status, value))
         check(json.loads(config_file.read_text()) == {'Whisper': {'DefaultModel': 'alpha'}}, 'an invalid PUT wrote the file')
         print('PASS: invalid, unknown, locked and installer-only settings are rejected without writing')
 

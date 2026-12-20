@@ -187,6 +187,18 @@ public static partial class AdminEndpoints
             }
         }).DisableAntiforgery();
 
+        api.MapGet("/gazetteer", (Gazetteer gazetteer) => Results.Ok(Towns(gazetteer)));
+
+        api.MapPost("/gazetteer/refresh", async (Gazetteer gazetteer, CancellationToken ct) =>
+        {
+            try
+            {
+                return await gazetteer.RefreshTownsAsync(ct) ? Results.Accepted(value: Towns(gazetteer))
+                    : Results.Conflict(new ApiError("The street lists are already being refreshed."));
+            }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new ApiError(ex.Message)); }
+        });
+
         api.MapGet("/update", (UpdateService updates) => Results.Ok(updates.GetStatus()));
 
         api.MapPost("/update/check", async (UpdateService updates, CancellationToken ct) => Results.Ok(await updates.CheckAsync(ct)));
@@ -206,6 +218,12 @@ public static partial class AdminEndpoints
             var min = Enum.TryParse<LogLevel>(level, ignoreCase: true, out var l) ? l : LogLevel.Information;
             return Results.Ok(new { entries = logs.Get(after ?? 0, min, Math.Clamp(limit ?? 500, 1, LogBuffer.Capacity)) });
         });
+    }
+
+    private static object Towns(Gazetteer gazetteer)
+    {
+        var (running, towns) = gazetteer.TownsStatus();
+        return new { running, towns };
     }
 
     public sealed record ModelIdRequest(string? Id);

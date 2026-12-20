@@ -242,6 +242,7 @@ public sealed class StreetGeocoder(IHttpClientFactory clients, IConfiguration co
         return b.Length == a.Length + 1 && RoadTypes.Contains(b[^1]) && !RoadTypes.Contains(a[^1]) &&
             Normalize(input) == string.Join(' ', b[..^1]);
     }
+    internal static bool IsRoadType(string word) => RoadTypes.Contains(Normalize(word));
     private static readonly HashSet<string> RoadTypes = Suffixes.Values.Except(["n", "s", "e", "w"]).ToHashSet();
 
     // The parts of two names that may differ by a misspelling: everything but the

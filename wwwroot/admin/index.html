@@ -64,6 +64,15 @@
         </form>
       </section>
 
+      <section id="towns-panel" class="panel" hidden>
+        <div class="panel-head"><h3>Street lists</h3>
+          <button type="button" class="text" id="towns-refresh"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Refresh from OpenScanner</span></button></div>
+        <p class="muted small">Reads the towns your OpenScanner channels cover and downloads each one's streets and businesses from
+          OpenStreetMap. These towns stay loaded and are used to fix misheard street names. Lists under a week old are kept.</p>
+        <div id="towns-message" class="alert bad" role="status" hidden></div>
+        <div class="scroll"><table id="towns"></table></div>
+      </section>
+
       <section id="tab-models" class="tab">
         <div class="panel"><h3>Installed transcription models</h3><div class="scroll"><table id="installed-models"></table></div></div>
         <div class="panel"><h3>Download</h3><div class="scroll"><table id="catalog-models"></table></div></div>

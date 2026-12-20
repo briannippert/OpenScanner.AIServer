@@ -79,7 +79,7 @@ public sealed class CityIndex
 /// keeps it on disk, and serves lookups from memory. Lookups never wait for a
 /// download: until a city is loaded callers use their live search instead.
 /// </summary>
-public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config, UpstreamThrottle throttle,
+public sealed partial class Gazetteer(IHttpClientFactory clients, IConfiguration config, UpstreamThrottle throttle,
     IHostEnvironment environment, ILogger<Gazetteer> logger) : IHostedService, IDisposable
 {
     public const string Provider = "OpenStreetMap gazetteer";
@@ -109,6 +109,7 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
     public Task StartAsync(CancellationToken cancellationToken)
     {
         TryGet(config["Geocoding:DefaultCity"] ?? "Salem", config["Geocoding:DefaultState"] ?? "NH");
+        if (Enabled) _ = Task.Run(RestoreTownsAsync);
         return Task.CompletedTask;
     }
 
@@ -118,14 +119,19 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
         return Task.CompletedTask;
     }
 
+    private static string Key(string name, string code) => code + "|" + name.ToUpperInvariant();
+
+    private static bool Normalize(string? city, string? state, out string name, out string code)
+    {
+        name = city?.Trim() ?? "";
+        code = string.IsNullOrWhiteSpace(state) ? "" : Geo.StateCode(state).ToUpperInvariant();
+        return name.Length is > 0 and <= 100 && !name.Any(char.IsControl) && code.Length == 2 && code.All(char.IsAsciiLetter);
+    }
+
     public CityIndex? TryGet(string? city, string? state)
     {
-        if (!Enabled || string.IsNullOrWhiteSpace(city) || string.IsNullOrWhiteSpace(state)) return null;
-        var code = Geo.StateCode(state).ToUpperInvariant();
-        var name = city.Trim();
-        if (code.Length != 2 || !code.All(char.IsAsciiLetter) || name.Length > 100 || name.Any(char.IsControl))
-            return null;
-        var entry = entries.GetOrAdd(code + "|" + name.ToUpperInvariant(), _ => new Entry());
+        if (!Enabled || !Normalize(city, state, out var name, out var code) || RegionTowns(name, code) is not null) return null;
+        var entry = entries.GetOrAdd(Key(name, code), _ => new Entry());
         entry.LastUsed = Environment.TickCount64;
         lock (entry)
         {
@@ -151,9 +157,11 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
 
     private void Evict(Entry keep)
     {
-        while (entries.Count > MaxCities)
+        // The scanned towns stay loaded; the limit is for towns that only come up in calls.
+        var scanned = pinned;
+        while (entries.Count > MaxCities + scanned.Count)
         {
-            var oldest = entries.Where(e => e.Value != keep && !e.Value.Loading).OrderBy(e => e.Value.LastUsed).FirstOrDefault();
+            var oldest = entries.Where(e => e.Value != keep && !e.Value.Loading && !scanned.Contains(e.Key)).OrderBy(e => e.Value.LastUsed).FirstOrDefault();
             // An evicted city stays on disk and is reloaded from there when next used.
             if (oldest.Key is null || !entries.TryRemove(oldest.Key, out _)) return;
         }
@@ -164,52 +172,10 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
         try
         {
             var ct = stopping.Token;
-            var path = FilePath(city, code);
-            if (entry.Index is null && File.Exists(path))
-            {
-                try
-                {
-                    await using var file = File.OpenRead(path);
-                    var saved = await JsonSerializer.DeserializeAsync<GazetteerData>(file, cancellationToken: ct);
-                    if (saved is { Version: FormatVersion, Streets: not null, Places: not null })
-                    {
-                        entry.Index = new CityIndex(saved);
-                        logger.LogInformation("Gazetteer for {City}, {State} loaded from disk: {Streets} streets, {Places} places",
-                            city, code, saved.Streets.Length, saved.Places.Length);
-                    }
-                }
-                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-                {
-                    logger.LogWarning("Ignoring unreadable gazetteer file {Path} ({FailureType})", path, ex.GetType().Name);
-                }
-            }
+            await ReadSavedAsync(entry, city, code, ct);
             if (entry.Index is { } current && DateTime.UtcNow - current.Data.FetchedAtUtc <= RefreshAfter) return;
-
-            GazetteerData? data;
-            await downloads.WaitAsync(ct);
-            try { data = await DownloadAsync(city, code, ct); }
-            finally { downloads.Release(); }
-            if (data is null)
-            {
+            if (!await FetchAsync(entry, city, code, ct))
                 lock (entry) entry.NextAttemptUtc = DateTime.UtcNow + RetryAfterNotFound;
-                logger.LogWarning("OpenStreetMap has no boundary or no named streets for {City}, {State}; using live search there", city, code);
-                return;
-            }
-            entry.Index = new CityIndex(data);
-            logger.LogInformation("Gazetteer for {City}, {State} downloaded: {Streets} streets, {Places} places",
-                city, code, data.Streets.Length, data.Places.Length);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(data), ct);
-                File.Move(temp, path, overwrite: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                logger.LogWarning("Could not save the gazetteer to {Path} ({FailureType}); it will be downloaded again after a restart",
-                    path, ex.GetType().Name);
-            }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
         catch (Exception ex)
@@ -225,23 +191,83 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
         }
     }
 
-    private string FilePath(string city, string code)
+    /// <summary>Loads a city from disk, if it was saved and is not loaded yet.</summary>
+    private async Task ReadSavedAsync(Entry entry, string city, string code, CancellationToken ct)
     {
-        var dir = config["Geocoding:Gazetteer:CacheDir"];
-        if (string.IsNullOrWhiteSpace(dir))
+        var path = FilePath(city, code);
+        if (entry.Index is not null || !File.Exists(path)) return;
+        try
         {
+            await using var file = File.OpenRead(path);
+            var saved = await JsonSerializer.DeserializeAsync<GazetteerData>(file, cancellationToken: ct);
+            if (saved is { Version: FormatVersion, Streets: not null, Places: not null })
+            {
+                entry.Index = new CityIndex(saved);
+                logger.LogInformation("Gazetteer for {City}, {State} loaded from disk: {Streets} streets, {Places} places",
+                    city, code, saved.Streets.Length, saved.Places.Length);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Ignoring unreadable gazetteer file {Path} ({FailureType})", path, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Downloads a city, uses it from now on and saves it. False when OpenStreetMap does not have it.</summary>
+    private async Task<bool> FetchAsync(Entry entry, string city, string code, CancellationToken ct)
+    {
+        GazetteerData? data;
+        await downloads.WaitAsync(ct);
+        try { data = await DownloadAsync(city, code, ct); }
+        finally { downloads.Release(); }
+        if (data is null)
+        {
+            logger.LogWarning("OpenStreetMap has no boundary or no named streets for {City}, {State}; using live search there", city, code);
+            return false;
+        }
+        entry.Index = new CityIndex(data);
+        logger.LogInformation("Gazetteer for {City}, {State} downloaded: {Streets} streets, {Places} places",
+            city, code, data.Streets.Length, data.Places.Length);
+        var path = FilePath(city, code);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(data), ct);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Could not save the gazetteer to {Path} ({FailureType}); it will be downloaded again after a restart",
+                path, ex.GetType().Name);
+        }
+        return true;
+    }
+
+    private string CacheDir
+    {
+        get
+        {
+            if (config["Geocoding:Gazetteer:CacheDir"] is { } dir && !string.IsNullOrWhiteSpace(dir)) return dir;
             var home = Environment.GetEnvironmentVariable("OPENSCANNER_AI_HOME");
-            dir = Path.Combine(string.IsNullOrWhiteSpace(home) ? environment.ContentRootPath : Path.GetFullPath(home),
+            return Path.Combine(string.IsNullOrWhiteSpace(home) ? environment.ContentRootPath : Path.GetFullPath(home),
                 "data", "gazetteer");
         }
-        var slug = string.Join("-", Regex.Matches(city.ToLowerInvariant(), @"[\p{L}\p{N}]+").Select(m => m.Value));
-        return Path.Combine(dir, $"{code.ToLowerInvariant()}-{slug}.json");
     }
+
+    private string FilePath(string city, string code)
+    {
+        var slug = string.Join("-", Regex.Matches(city.ToLowerInvariant(), @"[\p{L}\p{N}]+").Select(m => m.Value));
+        return Path.Combine(CacheDir, $"{code.ToLowerInvariant()}-{slug}.json");
+    }
+
+    /// <summary>A name as a regular expression inside a quoted Overpass string.</summary>
+    private static string Pattern(string name) =>
+        Regex.Replace(name, @"[.^$*+?()\[\]{}|\\]", @"\$&").Replace(@"\", @"\\").Replace("\"", "\\\"");
 
     internal static string Query(string city, string code)
     {
-        // The name is matched as a case-insensitive regular expression inside a quoted string.
-        var name = Regex.Replace(city, @"[.^$*+?()\[\]{}|\\]", @"\$&").Replace(@"\", @"\\").Replace("\"", "\\\"");
+        var name = Pattern(city);
         return $$"""
             [out:json][timeout:120];
             area["ISO3166-2"="US-{{code}}"]->.state;
@@ -259,6 +285,12 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
 
     private async Task<GazetteerData?> DownloadAsync(string city, string code, CancellationToken ct)
     {
+        using var payload = await QueryAsync(Query(city, code), ct);
+        return Build(city, code, payload.RootElement, DateTime.UtcNow);
+    }
+
+    private async Task<JsonDocument> QueryAsync(string query, CancellationToken ct)
+    {
         var endpoint = config["Geocoding:Gazetteer:Endpoint"] ?? "https://overpass-api.de/api/interpreter";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Geocoding:Gazetteer:TimeoutSeconds", 180), 1, 900)));
@@ -267,7 +299,7 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
         using var client = clients.CreateClient("geocoding");
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
-            Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("data", Query(city, code))])
+            Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("data", query)])
         };
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
@@ -283,13 +315,10 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
             }
         }
         body.Position = 0;
-        using var payload = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-        return Build(city, code, payload.RootElement, DateTime.UtcNow);
+        return await JsonDocument.ParseAsync(body, cancellationToken: ct);
     }
 
-    /// <summary>Turns an Overpass response into a city's streets, junctions and places.
-    /// Returns null when the city was not found.</summary>
-    internal static GazetteerData? Build(string city, string code, JsonElement root, DateTime fetchedAtUtc)
+    private static JsonElement Elements(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("elements", out var elements) ||
             elements.ValueKind != JsonValueKind.Array)
@@ -297,6 +326,14 @@ public sealed class Gazetteer(IHttpClientFactory clients, IConfiguration config,
         // Overpass reports a query that ran out of time or memory in a remark on a normal response.
         if (Geo.Text(root, "remark") is { } remark && remark.Contains("error", StringComparison.OrdinalIgnoreCase))
             throw new JsonException("Gazetteer query did not complete: " + remark);
+        return elements;
+    }
+
+    /// <summary>Turns an Overpass response into a city's streets, junctions and places.
+    /// Returns null when the city was not found.</summary>
+    internal static GazetteerData? Build(string city, string code, JsonElement root, DateTime fetchedAtUtc)
+    {
+        var elements = Elements(root);
 
         var segments = new Dictionary<string, List<double[]>>(StringComparer.OrdinalIgnoreCase);
         var displayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

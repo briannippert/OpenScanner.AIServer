@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace OpenScanner.AIServer.Services;
 
-public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder places, StreetGeocoder streets, ILogger<LocationEnricher> logger)
+public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder places, StreetGeocoder streets, Gazetteer gazetteer,
+    ILogger<LocationEnricher> logger)
 {
     public async Task<AddressResponse> EnrichAsync(Dictionary<string, string?> fields, string text, CancellationToken ct,
         string? defaultCity = null, string? defaultState = null)
@@ -30,12 +31,28 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             placeName = fields["placeName"] = null;
             logger.LogWarning("Discarded a place name that is a radio unit or an incident description");
         }
+        // A channel covering several towns: lookups need the one this call is about.
+        var unknownTown = false;
+        if (gazetteer.RegionTowns(city, state) is { } members)
+        {
+            if (gazetteer.ResolveTown(members, text, fields["street"], placeName) is { } town)
+            {
+                city = fields["city"] = town.City;
+                state = town.State;
+            }
+            else
+            {
+                unknownTown = true;
+                // The region's name is a hint from the channel, not a city the call named.
+                if (Geo.Same(fields["city"], city)) fields["city"] = null;
+            }
+        }
         var numberedStreet = !string.IsNullOrWhiteSpace(fields["houseNumber"]) &&
             !string.IsNullOrWhiteSpace(fields["street"]);
         var usePlaceLookup = !numberedStreet && !string.IsNullOrWhiteSpace(placeName) && placeName.Length <= 500;
         var streetOnly = string.IsNullOrWhiteSpace(fields["houseNumber"]) && !string.IsNullOrWhiteSpace(fields["street"]) && !usePlaceLookup;
-        if ((!string.IsNullOrWhiteSpace(address) && address.Length <= 500) ||
-            (!string.IsNullOrWhiteSpace(placeName) && placeName.Length <= 500) || streetOnly)
+        if (!unknownTown && ((!string.IsNullOrWhiteSpace(address) && address.Length <= 500) ||
+            (!string.IsNullOrWhiteSpace(placeName) && placeName.Length <= 500) || streetOnly))
         {
             try
             {
