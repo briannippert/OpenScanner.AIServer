@@ -207,6 +207,37 @@
                 "id"
               ]
             }
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$",
+            "description": "The client's own incident for this call."
+          },
+          "incidentStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "dispatched",
+              "en_route",
+              "on_scene",
+              "cleared",
+              null
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "pattern": "^[^\u0000-\u001f\u007f-\u009f]*$",
+            "description": "The address an earlier analysis returned, so a call that only names its unit still counts as being there."
           }
         },
         "required": [

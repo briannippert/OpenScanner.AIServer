@@ -45,10 +45,12 @@ public sealed record Speaker(long? Id, string? Alias = null, bool? Console = nul
 public sealed record TransmissionCall(string? Text, string? Timestamp = null, long? SourceId = null,
     string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null,
     IReadOnlyList<Speaker>? Speakers = null);
-/// <summary>An earlier call on the same channel, given as context. CallType/Summary are the client's earlier result.</summary>
+/// <summary>An earlier call on the same channel, given as context. CallType/Summary are the client's earlier result, as are
+/// IncidentId (the client's own grouping), IncidentStatus and Address.</summary>
 public sealed record HistoryCall(string? Id, string? Text, string? Timestamp = null, long? SourceId = null,
     string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? SpeakerChain = null,
-    string? CallType = null, string? Summary = null, IReadOnlyList<Speaker>? Speakers = null);
+    string? CallType = null, string? Summary = null, IReadOnlyList<Speaker>? Speakers = null,
+    string? IncidentId = null, string? IncidentStatus = null, string? Address = null);
 public sealed record TransmissionV2Request(TransmissionCall? Transmission, IReadOnlyList<HistoryCall>? History = null,
     string? Service = null, string? DefaultCity = null, string? DefaultState = null);
 /// <summary>One transmission of an incident, with the per-call analysis the client already stored.</summary>
