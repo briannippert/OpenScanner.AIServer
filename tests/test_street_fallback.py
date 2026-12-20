@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Integration checks for conservative street fallback using local providers."""
+"""Integration checks for conservative street fallback using local providers.
+
+The server sends each provider at most one request per second, mocks included, so this takes
+about three minutes. CI splits it: --shard 2/3 runs every third scenario, starting at the second.
+"""
 import http.server
 import json
 import os
@@ -15,6 +19,10 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+shard, shards = 1, 1
+if '--shard' in sys.argv:
+    shard, shards = map(int, sys.argv[sys.argv.index('--shard') + 1].split('/'))
+    if not 1 <= shard <= shards: sys.exit('--shard must be N/TOTAL with 1 <= N <= TOTAL')
 scenario = ''
 house = '16'
 requested_city = 'Salem'
@@ -149,6 +157,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
             ('center-valid', True), ('center-segments', True), ('center-wrong-town', False),
             ('center-wrong-state', False), ('center-fuzzy', False), ('center-no-point', False),
             ('center-invalid-point', False)]):
+            if index % shards != shard - 1: continue
             if '--centers-only' in sys.argv and not name.startswith('center-'): continue
             scenario, house = name, str(16+index)
             requested_city = 'Test '+name if name.startswith('center-') else 'Salem'
