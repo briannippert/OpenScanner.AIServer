@@ -53,6 +53,12 @@ def service_hint(alpha_tag, description):
     return 'fire' if fire else 'police'
 
 
+def town(alpha_tag):
+    """The channel name without its agency words: "Salem Police" and "Salem Fire" are both "salem"."""
+    words = re.sub(r'\b(police|fire|pd|fd|ops|dispatch|operations|ems)\b', ' ', (alpha_tag or '').lower())
+    return ' '.join(words.split())
+
+
 class Calls:
     """Read-only access to transmissions, their stored insights and radio aliases."""
 
@@ -63,6 +69,9 @@ class Calls:
         self.tx_cols = columns(db, 'transmissions')
         self.insight_cols = columns(db, 'transmission_insights')
         self.has_aliases = bool(columns(db, 'aliases'))
+        # {transmission id: insight} from a replay, used instead of the stored insight.
+        self.replayed = {}
+        self._consoles = {}
 
     def _select(self):
         wanted = ['id', 'timestamp', 'frequency', 'alphaTag', 'description', 'transcription',
@@ -81,19 +90,21 @@ class Calls:
         return row
 
     def insight(self, call_id):
+        if call_id in self.replayed:
+            return dict(self.replayed[call_id])
         if not self.insight_cols:
             return {}
         row = self.db.execute('SELECT * FROM transmission_insights WHERE transmissionId=?', (call_id,)).fetchone()
         return dict(row) if row else {}
 
-    def earlier(self, call, limit=MAX_HISTORY):
-        """Earlier transcribed calls on the same channel within WINDOW, oldest first."""
+    def earlier(self, call, limit=MAX_HISTORY, window=WINDOW):
+        """Earlier transcribed calls on the same channel within the window, oldest first."""
         at = parse_time(call['timestamp'])
         if at is None:
             return []
         # A text range on the (alphaTag, timestamp) index, one second wider than the window
         # because stored timestamps vary in fractional digits; the exact window is applied below.
-        low = (at - WINDOW - timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        low = (at - window - timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
         high = (at + timedelta(seconds=1)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
         channel = 'alphaTag = ?' if call['alphaTag'] is not None else 'alphaTag IS ?'
         rows = self.db.execute(
@@ -104,7 +115,7 @@ class Calls:
         result = []
         for row in rows:
             t = parse_time(row['timestamp'])
-            if t is not None and at - WINDOW <= t < at:
+            if t is not None and at - window <= t < at:
                 result.append(self._override(dict(row)))
             if len(result) == limit:
                 break
@@ -136,6 +147,37 @@ def speakers(call, names):
                 item['console'] = True
         result.append(item)
     return result or None
+
+
+def heard(call):
+    return {int(p) for p in re.split(r'\s*(?:→|->|>|,)\s*', call['speakerChain'] or '') if p.strip().isdigit()} | (
+        {call['sourceID']} if call['sourceID'] is not None else set())
+
+
+def unit_history(calls, call):
+    """
+    The ids of the history OpenScanner sends (UnitRadios.SelectHistory): up to six calls of the last
+    hour in which a field radio of this call was heard, then the newest calls of the window.
+    """
+    at = parse_time(call['timestamp'])
+    key = call['alphaTag'], at.strftime('%Y-%m-%dT%H')
+    if key not in calls._consoles:
+        partners = {}
+        for row in calls.earlier(call, 2000, timedelta(hours=24)):
+            ids = heard(row)
+            for radio in ids:
+                partners.setdefault(radio, set()).update(ids - {radio})
+        calls._consoles[key] = {r for r, p in partners.items() if len(partners) >= 4 and len(p) >= 0.45 * len(partners)}
+    consoles = calls._consoles[key]
+    units = heard(call) - consoles
+    newest = list(reversed(calls.earlier(call, 200, timedelta(minutes=60))))
+    shared = [r['id'] for r in newest if units & heard(r)]
+    recent = [r['id'] for r in newest if at - parse_time(r['timestamp']) <= WINDOW]
+    picked = shared[:6]
+    for call_id in recent + shared:
+        if len(picked) < MAX_HISTORY and call_id not in picked:
+            picked.append(call_id)
+    return [r['id'] for r in reversed(newest) if r['id'] in picked]
 
 
 def _identity(call, names):

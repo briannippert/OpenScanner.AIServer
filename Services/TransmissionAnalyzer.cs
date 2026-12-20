@@ -3,7 +3,7 @@ using OpenScanner.AIServer.Api;
 
 namespace OpenScanner.AIServer.Services;
 
-public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnricher locations)
+public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnricher locations, Gazetteer gazetteer)
 {
     public async Task<TransmissionResponse?> AnalyzeAsync(string text, string? service,
         string? defaultCity, string? defaultState, CancellationToken ct)
@@ -78,11 +78,15 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             extraction = new AddressExtractor.ContextExtraction(run, null, null);
         }
         var currentText = current.Text!;
+        // A call that gives its own address starts another incident, whoever is speaking. The answer
+        // already describes this call, so only the link goes.
+        if (extraction.RelatedCallIndex is { } elsewhere && StatesOtherAddress(currentText, extraction.Fields, history[elsewhere]))
+            extraction = extraction with { RelatedCallIndex = null };
         // On a busy channel the model links calls by topic alone ("Cell 213." to a traffic stop
         // ten minutes earlier) and then describes the earlier call. A link is kept only with
         // evidence both calls share; otherwise the call is analyzed alone, as /transmission does.
         if (extraction.RelatedCallIndex is { } claimedIndex &&
-            !LinkSupported(current, claimedIndex, history, extraction.Fields, radios))
+            !LinkSupported(current, claimedIndex, history, extraction.Fields, radios, AreaNames(current, history, defaultCity, defaultState)))
         {
             var alone = await extractor.ExtractTransmissionAsync(currentText, service, ct) ?? UnlabeledHospitalRun(currentText, service);
             if (alone is null) return null;
@@ -165,10 +169,92 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         @"\b(on scene|on location|on arrival|nothing showing|nothing found|under control|investigating|en route|responding|" +
         @"transporting|reset|command terminated|extinguished|arrived)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <summary>Capitalized names in a call ("Dick's", "Lancelot"), without radio vocabulary.</summary>
+    // Parts of street names that say nothing about which street.
+    private static readonly HashSet<string> StreetWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "street", "st", "road", "rd", "avenue", "ave", "drive", "dr", "lane", "ln", "court", "ct", "circle", "cir", "way",
+        "boulevard", "blvd", "place", "pl", "terrace", "ter", "route", "highway", "north", "south", "east", "west", "county"
+    };
+
+    /// <summary>
+    /// Names every incident in the area shares, so no evidence that two calls are one: the words of
+    /// the channel's towns, state and talkgroups ("Rockingham", "New Hampshire").
+    /// </summary>
+    private HashSet<string> AreaNames(TransmissionCall current, IReadOnlyList<HistoryCall> history, string? city, string? state)
+    {
+        var code = LocationDefaults.Normalize(state) ?? "";
+        IEnumerable<string?> names =
+        [
+            city, code, code.ToUpperInvariant() switch { "NH" => "New Hampshire", "MA" => "Massachusetts Mass", "ME" => "Maine", _ => null },
+            current.TalkgroupAlias, .. history.Select(h => h.TalkgroupAlias),
+            .. (gazetteer.RegionTowns(city, state) ?? []).Select(t => t.City)
+        ];
+        return names.OfType<string>().SelectMany(n => Regex.Matches(n.ToLowerInvariant(), @"[a-z][\w']*").Select(m => m.Value)).ToHashSet();
+    }
+
+    private static readonly Regex HouseAddress = new(
+        @"\b(?<house>\d+(?:\s*-\s*\d+)*)[,\s-]+(?<street>(?:[A-Z][\w']*\s+){1,3}?)(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Court|Ct|Circle|Way|Boulevard|Blvd|Place|Terrace)\b",
+        RegexOptions.Compiled);
+    private static readonly Regex Correction = new(@"\b(correct(ion|ed|ing)?|make that|should be|instead of|update[ds]?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Whether the current call gives a house number and street that are both clearly different from
+    /// the related call's. One of them differing is usually one address heard two ways ("12 Oakdell
+    /// Road", "12 Oakdale Road"). A hospital run or a corrected address names a second address of
+    /// the same incident.
+    /// </summary>
+    internal static bool StatesOtherAddress(string text, Dictionary<string, string?> fields, HistoryCall related)
+    {
+        if (string.IsNullOrWhiteSpace(fields["houseNumber"]) || string.IsNullOrWhiteSpace(fields["street"]) ||
+            !LocationEnricher.Mentioned(fields["street"]!, text) || Correction.IsMatch(text) || RoutineTraffic.HospitalRun(text))
+            return false;
+        var house = Digits(fields["houseNumber"]!);
+        var street = StreetName(fields["street"]!);
+        // The number must be spoken too: the model sometimes completes an address from history.
+        if (house.Length == 0 || street.Length == 0 || !NumberGroup.Matches(text).Any(m => Digits(m.Value) == house)) return false;
+        var theirs = HouseAddress.Matches($"{related.Text}\n{related.Address}");
+        return theirs.Count > 0 && theirs.All(m => Digits(m.Groups["house"].Value) != house) && !NumberGroup.Matches($"{related.Text} {related.Address}").Any(m => Digits(m.Value) == house) &&
+            !LocationEnricher.Mentioned(fields["street"]!, $"{related.Text} {related.Address}") &&
+            theirs.All(m => !SoundsAlike(street, StreetName(m.Groups["street"].Value)));
+    }
+
+    private static readonly Regex RoadName = new(
+        @"\b(?<name>[A-Z][\w']+)\s+(?<type>Street|Road|Avenue|Drive|Lane|Court|Circle|Way|Boulevard|Terrace)\b", RegexOptions.Compiled);
+    private static HashSet<string> RoadNames(string text) =>
+        RoadName.Matches(text).Select(m => $"{m.Groups["name"].Value} {m.Groups["type"].Value}".ToLowerInvariant()).ToHashSet();
+
+    /// <summary>License plates and phone numbers: five digits or more read as one number.</summary>
+    private static HashSet<string> Plates(string text) =>
+        NumberGroup.Matches(text).Select(m => Digits(m.Value)).Where(d => d.Length is >= 5 and <= 10).ToHashSet();
+
+    private static HashSet<string> HouseNumbers(string text) =>
+        HouseAddress.Matches(text).Select(m => Digits(m.Groups["house"].Value)).ToHashSet();
+
+    private static string Digits(string value) => Regex.Replace(value, @"\D", "");
+
+    private static string StreetName(string street) => string.Concat(Regex.Matches(street.ToLowerInvariant(), @"[a-z0-9]+")
+        .Select(m => m.Value).Where(w => !StreetWords.Contains(w)));
+
+    /// <summary>Two spellings a transcription could give one street: at most 40% of the letters differ.</summary>
+    private static bool SoundsAlike(string a, string b)
+    {
+        var previous = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (var i = 1; i <= a.Length; i++)
+        {
+            var row = new int[b.Length + 1];
+            row[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+                row[j] = Math.Min(Math.Min(row[j - 1], previous[j]) + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            previous = row;
+        }
+        return previous[b.Length] * 5 <= Math.Max(a.Length, b.Length) * 2;
+    }
+
+    /// <summary>Capitalized names in a call ("Dick's", "Lancelot"), without radio vocabulary or words like "Road".</summary>
     internal static HashSet<string> Names(string? text) =>
         string.IsNullOrWhiteSpace(text) ? [] : ProperName.Matches(text).Select(m => m.Value.ToLowerInvariant())
-            .Where(w => !RadioWords.Contains(w)).ToHashSet();
+            .Where(w => !RadioWords.Contains(w) && (w == "st" || !StreetWords.Contains(w))).ToHashSet(); // "St. Joe's"
 
     /// <summary>
     /// Whether the current call shares evidence with the history call the model linked it to:
@@ -180,7 +266,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
     /// things are usually two incidents.
     /// </summary>
     internal static bool LinkSupported(TransmissionCall current, int relatedIndex, IReadOnlyList<HistoryCall> history,
-        Dictionary<string, string?> fields, RadioUnits radios)
+        Dictionary<string, string?> fields, RadioUnits radios, IReadOnlySet<string> areaNames)
     {
         var related = history[relatedIndex];
         if (radios.Shared(relatedIndex)) return true;
@@ -195,10 +281,18 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             if (!string.IsNullOrWhiteSpace(name) && LocationEnricher.Mentioned(name, current.Text!) &&
                 LocationEnricher.Mentioned(name, related.Text!))
                 return true;
+        // The same house number on a street, however the street was heard ("8 Birch Court", "8 Burchell Court").
+        if (HouseNumbers(current.Text!).Overlaps(HouseNumbers(related.Text!))) return true;
+        if (Plates(current.Text!).Overlaps(Plates(related.Text!))) return true;
         if (disjoint) return false;
+        // A road named in full, even one whose words alone mean nothing ("West Road").
+        var roads = RoadNames(current.Text!);
+        roads.IntersectWith(RoadNames(related.Text!));
+        if (roads.Any(road => history.Count < 4 || history.Count(h => RoadNames(h.Text!).Contains(road)) * 2 <= history.Count)) return true;
         // A name shared by both calls, unless it is everywhere on the channel ("Salem").
         var shared = Names(current.Text);
         shared.IntersectWith(Names(related.Text));
+        shared.ExceptWith(areaNames);
         if (shared.Any(name => history.Count(h => Names(h.Text).Contains(name)) * 2 <= history.Count)) return true;
         return Progress.IsMatch(current.Text!) && ReferenceEquals(related,
             history.LastOrDefault(h => LocationDefaults.Normalize(h.CallType) is not null));
@@ -238,7 +332,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             if (Cleared.IsMatch(call.Text!)) return null;
             if (LocationDefaults.Normalize(call.CallType) is not { } earlier) continue;
             if (fields["callType"] is { } type && type != "other" && type != earlier) return null;
-            if (spoken.Any(v => !LocationEnricher.Mentioned(v!, call.Text!))) return null;
+            if (spoken.Any(v => !LocationEnricher.Mentioned(v!, $"{call.Text} {call.Address}"))) return null;
             return i;
         }
         return null;
@@ -274,6 +368,7 @@ public static class TransmissionV2Validation
     public const int MaxHistoryTextLength = 6000;
     private const int MaxLabelLength = 100;
     private const int MaxSummaryLength = 500;
+    private const int MaxAddressLength = 200;
 
     public static DateTimeOffset? ParseTimestamp(string? value) =>
         DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
@@ -312,6 +407,12 @@ public static class TransmissionV2Validation
             if (Label(item.SourceAlias, item.TalkgroupAlias, item.SpeakerChain, item.Id, item.CallType) is { } error)
                 return $"{at}.{error}";
             if (SpeakersError(item.Speakers) is { } speakers) return $"{at}.{speakers}";
+            if (item.IncidentId is { } incident && (incident.Length > MaxLabelLength || incident.Any(char.IsControl)))
+                return $"{at}.incidentId must be at most {MaxLabelLength} characters without control characters.";
+            if (item.Address is { } address && (address.Length > MaxAddressLength || address.Any(char.IsControl)))
+                return $"{at}.address must be at most {MaxAddressLength} characters without control characters.";
+            if (LocationDefaults.Normalize(item.IncidentStatus) is { } status && !AddressExtractor.IncidentStatuses.Contains(status))
+                return $"{at}.incidentStatus must be one of {string.Join(", ", AddressExtractor.IncidentStatuses)}.";
             if (item.Summary is { Length: > MaxSummaryLength } || item.Summary?.Any(char.IsControl) == true)
                 return $"{at}.summary must be at most {MaxSummaryLength} characters without control characters.";
             if (!string.IsNullOrWhiteSpace(item.Timestamp))

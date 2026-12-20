@@ -95,6 +95,12 @@ class Backend(http.server.BaseHTTPRequestHandler):
             if first.startswith('echo'):
                 draft.update(headline='At most 12 words naming the incident type and location',
                              summary='Engine 1 found nothing showing. The incident was resolved with everyone safe. Units confirmed the incident was cleared.')
+            retried = 'An earlier draft was rejected' in data['messages'][0]['content']
+            if first.startswith('retry'):
+                draft['summary'] = 'The alarm was reset at 16 Shepherd Ave.' if retried else 'Holy Family took a patient.'
+                if retried: assert 'Family' in data['messages'][0]['content'].split('An earlier draft')[1]
+            if first.startswith('swayed'):
+                draft.update(headline='Fire at 16 Shepherd Ave', callType='fire')
             if first.startswith('nothing grounded'):
                 draft.update(summary='Tower 9 rescued 4 people.', timeline=[])
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -129,6 +135,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
             if text == 'v2 own 9 Pine St':
                 result.update(callType='medical', summary='Medical at 9 Pine St.', relatedCallIndex=0,
                               locationSource='transmission', address='9 Pine St', houseNumber='9', street='Pine St')
+            if text.startswith('v2 named'):
+                result.update(callType='other', summary='Update.', relatedCallIndex=1)
             if text == 'v2 no history':
                 assert history == [] and data['format']['properties']['relatedCallIndex'] == {'type': 'null'}
                 result.update(callType='medical', summary='Patient having trouble breathing.')
@@ -417,7 +425,27 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert value['locationSource'] == 'history' and value['location']['address'] == '123 Main St'
         status, value = v2('v2 own 9 Pine St', [stop])
         assert value['locationSource'] == 'transmission' and value['location']['address'] == '9 Pine St'
-        assert value['relatedCallId'] == 'log_1'
+        # Another number on another street is another incident, even from the same radio...
+        assert value['relatedCallId'] is None and value['summary'] == 'Medical at 9 Pine St.', value
+        # ...also when only the client's stored address says where the earlier call was.
+        follow = dict(stop, text='Car 12 on scene.', address='123 Main St', incidentId='log_0', incidentStatus='on_scene')
+        assert v2('v2 own 9 Pine St', [follow])[1]['relatedCallId'] is None
+        assert v2('v2 own 9 Pine St', [dict(follow, address=None)])[1]['relatedCallId'] == 'log_1'
+        # One address heard two ways is still one address: the street or the number may differ.
+        for heard in ['Car 12, stop, 9 Vine St.', 'Car 12, stop, 90 Pine St.', 'Car 12, stop, 14 Pined Road.', 'Car 12, stop, the 9-Burchell Court.']:
+            assert v2('v2 own 9 Pine St', [dict(stop, text=heard)])[1]['relatedCallId'] == 'log_1', heard
+        # A town or a word like "Road" in both calls is no evidence.
+        def named(text, earlier, **extra):
+            return request({'service': 'police', 'history': [
+                dict(older, text='Radio check.'), dict(stop, text=earlier, sourceId=1, sourceAlias=None)], 'transmission': {
+                'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1}, **extra}, '/v2/transmission')[1]
+        assert named('v2 named, the Walmart lot', 'Checking the Walmart entrance.')['relatedCallId'] == 'log_1'
+        assert named('v2 named, 8, Birch Court', 'Engine 2, the 8-Burchell Court.')['relatedCallId'] == 'log_1'
+        assert named('v2 named, plate 555-0199', 'New Hampshire, 555-0199.')['relatedCallId'] == 'log_1'
+        assert named('v2 named, West Road is clear', 'Two vehicles off West Road.')['relatedCallId'] == 'log_1'
+        assert 'relatedCallId' not in named('v2 named, Hill Road', 'Checking Mill Road.')
+        assert named('v2 named, for Rockingham', 'Calling Rockingham now.')['relatedCallId'] == 'log_1'
+        assert 'relatedCallId' not in named('v2 named, for Rockingham', 'Calling Rockingham now.', defaultCity='Rockingham', defaultState='NH')
         status, value = v2('v2 no history', service=None)
         assert status == 200 and value['callType'] == 'medical' and value['relatedCallId'] is None
         # Linked but the model copied neither the address nor a specific type: the server
@@ -530,6 +558,18 @@ with tempfile.TemporaryFile(mode='w+') as log:
         bad = [dict(incident[0], text='bad headline. ' + incident[0]['text']), *incident[1:]]
         assert summarize(bad)[1]['headline'] == 'Alarm at 16 Shepherd Ave'
         assert summarize([dict(incident[0], text='nothing grounded.')])[0] == 502
+        # Told what nobody said, the model gets one more try; the better draft is used.
+        status, value = summarize([dict(incident[0], text='retry. ' + incident[0]['text']), *incident[1:]])
+        assert value['summary'] == 'The alarm was reset at 16 Shepherd Ave.', value
+        # Still nothing: the dispatch call's own summary.
+        status, value = summarize([dict(incident[0], text='nothing grounded. ' + incident[0]['text'], summary='Smoke detector at 16 Shepherd Ave.')])
+        assert status == 200 and value['summary'] == 'Smoke detector at 16 Shepherd Ave.', value
+        # The calls' own types outvote one reading of the whole incident, and the headline follows.
+        status, value = summarize([dict(incident[0], text='swayed. ' + incident[0]['text']), dict(incident[1], callType='alarm'), incident[2]])
+        assert value['callType'] == 'alarm' and value['headline'] == 'Alarm at 16 Shepherd Ave', value
+        # An alarm that becomes a fire is a fire once most calls say so.
+        burning = [dict(incident[1], id=f'f{i}', text='Engine 1, heavy smoke, working fire.', callType='fire') for i in range(2)]
+        assert summarize([dict(incident[0], text='swayed. ' + incident[0]['text']), *burning])[1]['callType'] == 'fire'
         # Echoed instructions and invented outcomes are dropped.
         echo = [dict(incident[0], text='echo, 12. ' + incident[0]['text']), *incident[1:]]
         status, value = summarize(echo)
@@ -551,6 +591,9 @@ with tempfile.TemporaryFile(mode='w+') as log:
                      {'transmission': {'text': 'ok'}, 'history': [None]},
                      {'transmission': {'text': 'ok'}, 'history': [{'id': 'a', 'text': ''}]},
                      {'transmission': {'text': 'ok', 'timestamp': '2026-11-28T14:00:00Z'}, 'history': [stop]},
+                     {'transmission': {'text': 'ok'}, 'history': [dict(stop, incidentStatus='arrived')]},
+                     {'transmission': {'text': 'ok'}, 'history': [dict(stop, address='a' * 201)]},
+                     {'transmission': {'text': 'ok'}, 'history': [dict(stop, incidentId='a' * 101)]},
                      {'transmission': {'text': 'ok'}, 'service': 'ems'},
                      {'transmission': {'text': 'ok'}, 'defaultCity': 'Salem, NH'},
                      {'transmission': {'text': 'ok', 'speakers': [{'alias': 'Car 12'}]}},

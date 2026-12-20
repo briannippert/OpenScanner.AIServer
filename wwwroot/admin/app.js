@@ -160,7 +160,7 @@ async function loadStatus() {
 
 const jobNames = {
   transcription: 'Transcription', correction: 'Transcript correction', analysis: 'Call analysis',
-  analysis_context: 'Call analysis with history', incident_summary: 'Incident summary',
+  analysis_context: 'Call analysis with history', incident_summary: 'Incident summary', incident_summary_retry: 'Incident summary, second try',
   address: 'Address lookup', geocode_choice: 'Choosing a map match',
 };
 const outcomes = {

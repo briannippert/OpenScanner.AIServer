@@ -466,8 +466,12 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     public sealed record IncidentDraft(string Headline, string Summary, string? CallType,
         IReadOnlyList<(int CallIndex, string? Unit, string Event)> Timeline);
 
+    /// <summary>Whether no model call is running or waiting, so an optional one delays nobody.</summary>
+    internal bool Idle => gate.CurrentCount > 0;
+
+    /// <param name="unsupported">What a first draft stated that no transmission said, when asking again.</param>
     public async Task<IncidentDraft> SummarizeIncidentAsync(IReadOnlyList<IncidentCall> calls, string? service,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<string>? unsupported = null)
     {
         var allowed = AllowedCallTypes(service);
         var schema = new
@@ -516,7 +520,11 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 text = FireTerms.Normalize(c.Text!)
             })
         }, ModelInputOptions);
-        using var result = await GenerateAsync("incident_summary", IncidentInstructions, input, schema, 1024, cancellationToken,
+        var instructions = unsupported is not { Count: > 0 } ? IncidentInstructions : IncidentInstructions + "\n" +
+            "An earlier draft was rejected because no transmission says: " + string.Join(", ", unsupported) +
+            ". Write it again without them, using only what the transmissions say.";
+        using var result = await GenerateAsync(unsupported is { Count: > 0 } ? "incident_summary_retry" : "incident_summary",
+            instructions, input, schema, 1024, cancellationToken,
             Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768), contextual: true);
         var root = result.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4 ||

@@ -1,0 +1,135 @@
+"""OpenScanner's incident grouping, mirrored for evaluate_grouping.py.
+
+Mirrors IncidentAnalysisService.AnalyzeAsync, IncidentGrouping and IncidentEvents in OpenScanner.
+Each rule takes the calls, the new call's row and the insights so far (by transmission id, the
+new call's included) and sets incidentId.
+"""
+from datetime import timedelta
+import math
+import re
+
+from eval_common import parse_time
+
+RADIUS_METERS = 100
+NEARBY = timedelta(minutes=15)
+SAME_ADDRESS = timedelta(minutes=60)
+
+
+def distance(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a['lat'], a['lon'], b['lat'], b['lon']))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371000 * math.asin(math.sqrt(h))
+
+
+_SUFFIX = {'street': 'st', 'road': 'rd', 'avenue': 'ave', 'drive': 'dr', 'lane': 'ln', 'court': 'ct', 'circle': 'cir',
+           'boulevard': 'blvd', 'place': 'pl', 'terrace': 'ter', 'north': 'n', 'south': 's', 'east': 'e', 'west': 'w'}
+
+
+def address_key(address):
+    """ "16 Shepherd Avenue, Salem, NH" -> "16 shepherd ave"; None without a house number."""
+    words = re.findall(r'[a-z0-9]+', (address or '').split(',')[0].lower().replace("'", ''))
+    return ' '.join(_SUFFIX.get(w, w) for w in words) if len(words) > 1 and words[0].isdigit() else None
+
+
+EVENTS = {
+    'medical': r"medical|medic|emd|sick|unconscious|unresponsive|breathing|chest pain|cardiac|cpr|overdose|seizure|stroke|"
+               r"fall|fell|fallen|injur\w*|bleeding|cutting|suicid\w*|patient|mental|detox|scratched|bitten|lift assist",
+    'crash': r"accidents?|crash|collision|mva|mvc|rollover|airbags?|pedestrians?|into a (?:pole|tree|house|building)",
+    'fire': r"smoke|burning|flames|explosion|transformer|wires?|on fire|(?:house|structure|brush|vehicle|working) fire|"
+            r"gas|odor|alarms? (?:sounding|activation|going off)",
+    'violence': r"domestic|assault\w*|fight\w*|disagreement|argument|stabb\w*|shot|shooting|attack\w*|weapon|knife",
+}
+EVENTS = {k: re.compile(rf'\b(?:{v})\b', re.I) for k, v in EVENTS.items()}
+TYPE_EVENTS = {'medical': 'medical', 'rescue': 'medical', 'public_assistance': 'medical', 'welfare_check': 'medical',
+               'traffic_collision': 'crash', 'fire': 'fire', 'alarm': 'fire', 'hazard': 'fire',
+               'assault': 'violence', 'domestic_disturbance': 'violence', 'disturbance': 'violence'}
+# One service speaking of the other at the scene.
+POLICE_NAMES_FIRE = re.compile(r"\b(?:(?:with|assist(?:ing)?|for) (?:the )?fire|fire (?:is|department|still|medical|requesting|en route|responding)|"
+                               r"ambulance|rescue|ems)\b", re.I)
+FIRE_NAMES_POLICE = re.compile(r"\b(?:pd|police|officers?)\b", re.I)
+
+
+def events(text, call_type):
+    found = {name for name, pattern in EVENTS.items() if pattern.search(text or '')}
+    if call_type in TYPE_EVENTS:
+        found.add(TYPE_EVENTS[call_type])
+    return found
+
+
+def same_event(a_text, a, b_text, b):
+    """Whether a police call and a fire call at one place describe the same event."""
+    if a['service'] == 'fire':
+        a_text, a, b_text, b = b_text, b, a_text, a
+    mine, theirs = events(a_text, a['callType']), events(b_text, b['callType'])
+    # People hurt in a crash or a fight bring both services under different names.
+    return bool(mine & theirs or 'medical' in theirs and mine & {'violence', 'crash'}
+                or 'medical' in mine and 'crash' in theirs
+                or POLICE_NAMES_FIRE.search(a_text or '') or FIRE_NAMES_POLICE.search(b_text or ''))
+
+
+def compatible(a, b):
+    """Two calls of one service at one address: the same type, or one that only says "other"."""
+    return a['callType'] == b['callType'] or 'other' in (a['callType'], b['callType'])
+
+
+def _stored(calls, insights, call_id):
+    if call_id not in insights:
+        insights[call_id] = calls.insight(call_id) or {'isIncident': 0}
+    return insights[call_id]
+
+
+def _candidates(calls, call, insights, window):
+    at = parse_time(call['timestamp'])
+    for call_id, other in insights.items():
+        if call_id == call['id'] or not other.get('isIncident') or not other.get('incidentId'):
+            continue
+        row = calls.get(call_id)
+        gap = abs(at - parse_time(row['timestamp']))
+        if gap <= window:
+            yield gap, row, other
+
+
+def current(calls, call, insights):
+    mine = insights[call['id']]
+    if not mine.get('isIncident'):
+        return
+    if mine.get('relatedCallId'):
+        mine['incidentId'] = _stored(calls, insights, mine['relatedCallId']).get('incidentId')
+    if mine.get('incidentId') is None and mine.get('lat') is not None:
+        near = [(gap, o['incidentId']) for gap, _, o in _candidates(calls, call, insights, NEARBY)
+                if o.get('service') == mine['service'] and o.get('lat') is not None and distance(mine, o) <= RADIUS_METERS]
+        mine['incidentId'] = min(near)[1] if near else call['id']
+
+
+def new(calls, call, insights):
+    mine = insights[call['id']]
+    if not mine.get('isIncident'):
+        return
+    if mine.get('relatedCallId'):
+        related = _stored(calls, insights, mine['relatedCallId'])
+        if related.get('isIncident'):
+            related['incidentId'] = related.get('incidentId') or mine['relatedCallId']
+            mine['incidentId'] = related['incidentId']
+            return
+    key = address_key(mine.get('matchedAddress')) or address_key(mine.get('address'))
+    best = None
+    for gap, row, other in _candidates(calls, call, insights, SAME_ADDRESS):
+        located = mine.get('lat') is not None and other.get('lat') is not None
+        near = located and distance(mine, other) <= RADIUS_METERS
+        theirs = address_key(other.get('matchedAddress')) or address_key(other.get('address'))
+        # A channel can cover several towns with a Main Street: coordinates decide when both have them.
+        same = key is not None and key == theirs and (near if located else row['alphaTag'] == call['alphaTag'])
+        if other.get('service') == mine['service']:
+            fits = near and gap <= NEARBY or same and compatible(mine, other)
+        else:
+            fits = near and gap <= NEARBY and {mine['service'], other.get('service')} == {'police', 'fire'} and \
+                same_event(call['transcription'], mine, row['transcription'], other)
+        if fits and (best is None or gap < best[0]):
+            best = gap, other['incidentId']
+    if best:
+        mine['incidentId'] = best[1]
+    elif mine.get('lat') is not None:
+        mine['incidentId'] = call['id']
+
+
+RULES = {'current': current, 'new': new}

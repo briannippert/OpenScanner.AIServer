@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using OpenScanner.AIServer.Api;
 
 namespace OpenScanner.AIServer.Services;
@@ -14,9 +15,25 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
     public async Task<IncidentSummaryResponse> SummarizeAsync(IReadOnlyList<IncidentCall> calls, string? service,
         CancellationToken ct)
     {
-        var draft = await extractor.SummarizeIncidentAsync(calls, service, ct);
         string?[] Sources(IncidentCall c) => [c.Text, c.SourceAlias, c.TalkgroupAlias, c.Address];
         var all = calls.SelectMany(Sources).ToList();
+        var draft = await extractor.SummarizeIncidentAsync(calls, service, ct);
+        // Told what it made up, the model usually leaves it out. Only while nothing else needs the
+        // model: a better sentence is not worth delaying live calls.
+        var unsupported = Unsupported(draft, all);
+        if (unsupported.Count > 0 && extractor.Idle)
+        {
+            try
+            {
+                var second = await extractor.SummarizeIncidentAsync(calls, service, ct, unsupported);
+                if (Unsupported(second, all).Count < unsupported.Count) draft = second;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is System.Text.Json.JsonException or HttpRequestException or OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Second incident summary failed; keeping the first");
+            }
+        }
 
         // Timeline: one entry per call at most, each checked against its own call only.
         var timeline = new List<IncidentTimelineEntry>();
@@ -38,15 +55,17 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
         var summary = Grounding.EchoesInstructions(draft.Summary, AddressExtractor.IncidentInstructions, all)
             ? "" : Grounding.KeepGroundedSentences(draft.Summary, all);
         omitted += Grounding.SentenceCount(draft.Summary) - Grounding.SentenceCount(summary);
+        var callType = PickType(draft.CallType, calls, service);
+        // Nothing usable from the model: what the dispatch call was about, else the timeline.
+        if (summary.Length == 0)
+            summary = DispatchSummary(calls, Sources);
         if (summary.Length == 0)
             summary = string.Join("; ", timeline.Select(t => t.Event.TrimEnd('.'))) + (timeline.Count > 0 ? "." : "");
         if (summary.Length == 0) throw new System.Text.Json.JsonException("Model returned no grounded incident summary.");
 
-        var callType = draft.CallType ?? calls.Select(c => LocationDefaults.Normalize(c.CallType))
-            .Where(t => t is not null and not "other" && AddressExtractor.AllowedCallTypes(service).Contains(t))
-            .GroupBy(t => t).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
         var headlineOk = draft.Headline.Length > 0 && Grounding.Ungrounded(draft.Headline, all).Count == 0 &&
-            !Grounding.EchoesInstructions(draft.Headline, AddressExtractor.IncidentInstructions, all);
+            !Grounding.EchoesInstructions(draft.Headline, AddressExtractor.IncidentInstructions, all) &&
+            !NamesOtherType(draft.Headline, callType);
         if (!headlineOk) omitted++;
         var headline = headlineOk ? draft.Headline : FallbackHeadline(callType, calls);
 
@@ -57,6 +76,50 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return new IncidentSummaryResponse(headline, summary, callType, status, units, timeline, omitted);
     }
+
+    /// <summary>What the headline and summary state that no transmission said.</summary>
+    private static IReadOnlyList<string> Unsupported(AddressExtractor.IncidentDraft draft, IReadOnlyCollection<string?> all) =>
+        Grounding.Ungrounded(draft.Headline, all).Concat(Grounding.Ungrounded(draft.Summary, all)).Distinct().ToList();
+
+    /// <summary>
+    /// The incident's type. Each call's earlier analysis votes, the first (the dispatch) twice, and
+    /// so does the model's pick, which wins a tie. One reading of the whole incident is often
+    /// swayed by a word ("fire alarm" the radio name); a type most calls were given is not. An
+    /// alarm or fire that no transmission describes does not count.
+    /// </summary>
+    internal static string? PickType(string? picked, IReadOnlyList<IncidentCall> calls, string? service)
+    {
+        var allowed = AddressExtractor.AllowedCallTypes(service);
+        var said = string.Join(". ", calls.Select(c => c.Text));
+        bool Counts(string? type) => type is not null and not "other" && allowed.Contains(type) && FireTerms.Supports(type, said);
+        var votes = calls.Select(c => LocationDefaults.Normalize(c.CallType)?.ToLowerInvariant()).Where(Counts).ToList();
+        if (votes.Count > 0) votes.Add(votes[0]);
+        if (Counts(picked)) votes.Add(picked);
+        return votes.GroupBy(t => t).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key == picked)
+            .Select(g => g.Key).FirstOrDefault() ?? (picked is null ? null : "other");
+    }
+
+    // Headline words that claim a type. Only types easily taken for each other are listed.
+    private static readonly (string Type, Regex Words)[] TypeWords =
+    [
+        ("alarm", new(@"\b(alarms?|detector|activation)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
+        ("fire", new(@"\bfires?\b(?!\s+(alarm|department|station|engine))", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
+        ("medical", new(@"\bmedical\b(?!\s+alarm)", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
+        ("traffic_collision", new(@"\b(crash|collision|accident)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
+        ("traffic_stop", new(@"\btraffic stop\b", RegexOptions.IgnoreCase | RegexOptions.Compiled))
+    ];
+
+    /// <summary>Whether the headline calls the incident one of the types above, and not the one decided.</summary>
+    private static bool NamesOtherType(string headline, string? callType)
+    {
+        var named = TypeWords.Where(t => t.Words.IsMatch(headline)).Select(t => t.Type).ToList();
+        return named.Count > 0 && TypeWords.Any(t => t.Type == callType) && !named.Contains(callType!);
+    }
+
+    /// <summary>The stored summary of the first call that has one, when its own call supports it; else empty.</summary>
+    private static string DispatchSummary(IReadOnlyList<IncidentCall> calls, Func<IncidentCall, string?[]> sources) =>
+        calls.FirstOrDefault(c => LocationDefaults.Normalize(c.CallType) is not null && LocationDefaults.Normalize(c.Summary) is not null)
+            is { } first ? Grounding.KeepGroundedSentences(first.Summary!, sources(first)) : "";
 
     private static string FallbackHeadline(string? callType, IReadOnlyList<IncidentCall> calls)
     {

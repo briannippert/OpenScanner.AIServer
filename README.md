@@ -565,7 +565,7 @@ curl http://localhost:8090/v2/transmission \
 | `transmission.talkgroupId`, `talkgroupAlias` | no | Talkgroup ID and name. |
 | `transmission.speakerChain` | no | Ordered speaker IDs within the call, such as `1201 → 1 → 1201`. |
 | `transmission.speakers` | no | The same radios as objects, `{ "id": 1201, "alias": "Car 12", "console": false }`, in key-up order (at most 32). `console` marks a dispatch console; null lets the server decide. Overrides `speakerChain` when sent. |
-| `history` | no | Up to 10 earlier calls, each with the fields above plus `id`, and optionally the `callType` and `summary` an earlier analysis returned. Combined text at most 6,000 characters. |
+| `history` | no | Up to 10 earlier calls, each with the fields above plus `id`, and optionally the `callType`, `summary`, `incidentStatus` and `address` an earlier analysis returned and the client's own `incidentId`. Combined text at most 6,000 characters. |
 | `service`, `defaultCity`, `defaultState` | no | As for [`/transmission`](#post-transmission). |
 
 Alias, ID and `callType` strings are at most 100 characters and `summary` at most 500, without control characters. A history timestamp may not be later than `transmission.timestamp`. History is ordered by timestamp when every call has one, and otherwise read oldest first as sent.
@@ -586,7 +586,8 @@ The response is the `/transmission` response with two more fields:
 
 - `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same field radio, or the same address; sharing a channel is not enough.
 - **Field radios.** On a repeated or trunked channel `sourceId` is usually the dispatch console that keyed last; the unit is in `speakerChain`/`speakers`. The server treats a radio as a console when it is flagged or aliased as one (`Dispatch`, `Fire Alarm`, ...), or heard with several different radios across the request. A radio is confirmed as a unit when the client flags it `console: false`, aliases it as anything other than a console, or it is heard in at most a third of a history of four or more calls.
-  - A confirmed radio heard in both calls supports the model's link. When both calls have field radios and none is shared, the link needs a unit or location named in both texts; a number heard in most of the history or a road number (`Route 28`) is not evidence.
+  - A confirmed radio heard in both calls supports the model's link. When both calls have field radios and none is shared, the link needs a unit, location or plate named in both texts; a number heard in most of the history or a road number (`Route 28`) is not evidence. Nor are the names of the channel's towns, state and talkgroups, or words like `Road`.
+  - A call that gives its own address, with a house number and a street both clearly different from the earlier call's, is never linked to it, whoever is speaking. If only one of them differs it is taken as one address heard two ways (`12 Oakdell Road`, `12 Oakdale Road`). Hospital runs and corrected addresses are exempt.
   - When the model links nothing, the server links the newest analyzed history call (one with a `callType`) in which a confirmed radio of this call was heard, unless that radio cleared since (`clear`, `available`, `in service`, `returning`), the call is a new dispatch (`caller`, `in the area of`, `traffic stop`, ...), names a location the earlier call did not, states a different call type, or is more than 60 minutes later.
 - **Radio IDs never appear in summaries.** The model is given radio names only; IDs are used by the server for linking. A radio with no alias is simply not named, so add aliases to see who is speaking. IDs in the history summaries a client sends back, and any the model writes anyway, are removed ("Radio 864017 requests a tow." becomes "Unit requests a tow.").
 - `locationSource` is `transmission` when the location was spoken in this call, `history` when it was taken from the related call, and null when there is no location. A location spoken in the current call always wins.
@@ -631,6 +632,8 @@ The response holds `headline`, `summary` (one to three sentences), `callType`, `
 What the server enforces rather than trusting the model:
 
 - Every number and name in the headline, summary and timeline must appear in the transmissions, their aliases or their addresses. So must outcome claims such as resolved, safe, stabilized, false alarm, injured, transported, cleared or confirmed. An unsupported summary sentence or timeline entry is dropped, never rewritten. An unsupported headline, or one copied from the model's instructions, is replaced with the call type and first address. `omitted` counts what was dropped.
+- When the headline or summary states something no transmission said, the model is told what and asked once more, unless another request is using or waiting for it. If no sentence of the summary survives, the dispatch call's own `summary` is used, then the timeline.
+- `callType` is a vote: each call's supplied `callType` counts once, the first call's twice, and the model's pick once and on a tie. An alarm or fire that no transmission describes does not count. A headline that names a different type is replaced.
 - Each timeline entry is checked against its own transmission only. A unit is kept only when that call names it or is spoken by it.
 - `status` is the latest `incidentStatus` supplied, never the model's guess. `units` are the timeline units and the callers' aliases, without Dispatch.
 
