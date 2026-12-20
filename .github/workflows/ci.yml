@@ -40,10 +40,11 @@ jobs:
               python3 tests/test_admin.py
               python3 tests/test_correction.py
               python3 tests/test_fire_terms.py
-          - name: Installer and evaluation tooling
+          - name: Installer, self-update and evaluation tooling
             run: |
               python3 tests/test_ollama_setup.py
               python3 tests/test_eval_tools.py
+              python3 tests/test_update.py
     steps:
       # whisper.cpp is not needed: the integration tests run against a mock
       # whisper-server, mock Ollama and mock geocoding providers. The real

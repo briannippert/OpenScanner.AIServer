@@ -3,83 +3,128 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0B0E14">
   <title>OpenScanner AI Server</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <!-- Material icons (Apache 2.0), the set OpenScanner uses. -->
+  <svg hidden>
+    <symbol id="i-status" viewBox="0 0 24 24"><path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/></symbol>
+    <symbol id="i-transcription" viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2M4 12h4v2H4zm10 6H4v-2h10zm6 0h-4v-2h4zm0-4H10v-2h10z"/></symbol>
+    <symbol id="i-llm" viewBox="0 0 24 24"><path d="M13 8.57c-.79 0-1.43.64-1.43 1.43s.64 1.43 1.43 1.43 1.43-.64 1.43-1.43-.64-1.43-1.43-1.43"/><path d="M13 3C9.25 3 6.2 5.94 6.02 9.64L4.1 12.2c-.25.33-.01.8.4.8H6v3c0 1.1.9 2 2 2h1v3h7v-4.68c2.36-1.12 4-3.53 4-6.32 0-3.87-3.13-7-7-7m3 7c0 .13-.01.26-.02.39l.83.66c.08.06.1.16.05.25l-.8 1.39c-.05.09-.16.12-.24.09l-.99-.4c-.21.16-.43.29-.67.39L14 13.83c-.01.1-.1.17-.2.17h-1.6c-.1 0-.18-.07-.2-.17l-.15-1.06c-.25-.1-.47-.23-.68-.39l-.99.4c-.09.03-.2 0-.25-.09l-.8-1.39c-.05-.08-.03-.19.05-.25l.84-.66c-.01-.13-.02-.26-.02-.39s.02-.27.04-.39l-.85-.66c-.08-.06-.1-.16-.05-.26l.8-1.38c.05-.09.15-.12.24-.09l1 .4c.2-.15.43-.29.67-.39L12 6.17c.02-.1.1-.17.2-.17h1.6c.1 0 .18.07.2.17l.15 1.06c.24.1.46.23.67.39l1-.4c.09-.03.2 0 .24.09l.8 1.38c.05.09.03.2-.05.26l-.85.66c.03.12.04.25.04.39"/></symbol>
+    <symbol id="i-location" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7m0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5"/></symbol>
+    <symbol id="i-models" viewBox="0 0 24 24"><path d="M2 20h20v-4H2zm2-3h2v2H4zM2 4v4h20V4zm4 3H4V5h2zm-4 7h20v-4H2zm2-3h2v2H4z"/></symbol>
+    <symbol id="i-test" viewBox="0 0 24 24"><path d="M7 18h2V6H7zm4 4h2V2h-2zm-8-8h2v-4H3zm12 4h2V6h-2zm4-8v4h2v-4z"/></symbol>
+    <symbol id="i-logs" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2m-5 14H7v-2h7zm3-4H7v-2h10zm0-4H7V7h10z"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><path d="M17 1.01 7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99M17 19H7V5h10zm-1-6h-3V8h-2v5H8l4 4z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 18h18v-2H3zm0-5h18v-2H3zm0-7v2h18V6z"/></symbol>
+    <symbol id="i-menu-open" viewBox="0 0 24 24"><path d="M3 18h13v-2H3zm0-5h10v-2H3zm0-7v2h13V6zm18 9.59L17.42 12 21 8.41 19.59 7l-5 5 5 5z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></symbol>
+    <symbol id="i-sensors" viewBox="0 0 24 24"><path d="M7.76 16.24C6.67 15.16 6 13.66 6 12s.67-3.16 1.76-4.24l1.42 1.42C8.45 9.9 8 10.9 8 12s.45 2.1 1.17 2.83zm8.48 0C17.33 15.16 18 13.66 18 12s-.67-3.16-1.76-4.24l-1.42 1.42C15.55 9.9 16 10.9 16 12s-.45 2.1-1.17 2.83zM12 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m8 2c0 2.21-.9 4.21-2.35 5.65l1.42 1.42C20.88 17.26 22 14.76 22 12s-1.12-5.26-2.93-7.07l-1.42 1.42C19.1 7.79 20 9.79 20 12M6.35 6.35 4.93 4.93C3.12 6.74 2 9.24 2 12s1.12 5.26 2.93 7.07l1.42-1.42C4.9 16.21 4 14.21 4 12s.9-4.21 2.35-5.65"/></symbol>
+  </svg>
   <header>
-    <h1>OpenScanner AI Server</h1>
-    <span id="version" class="muted"></span>
+    <h1>OPEN<span>SCANNER</span> <small>AI SERVER</small></h1>
+    <span class="spacer"></span>
+    <span id="engine-chip" class="pill" hidden></span>
+    <span id="version" class="readout" hidden></span>
+    <button id="update-chip" class="pill filled warn" title="A new version is available" hidden><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg>UPDATE</button>
   </header>
-  <nav id="tabs">
-    <button data-tab="status" class="active">Status</button>
-    <button data-tab="Transcription">Transcription</button>
-    <button data-tab="LLM">LLM</button>
-    <button data-tab="Location">Location</button>
-    <button data-tab="models">Models</button>
-    <button data-tab="test">Test</button>
-    <button data-tab="logs">Logs</button>
-  </nav>
-  <main>
-    <section id="tab-status" class="tab active">
-      <div id="status-cards" class="cards"></div>
-    </section>
+  <div id="shell">
+    <nav id="tabs" aria-label="Primary navigation">
+      <button id="nav-toggle" type="button" aria-label="Collapse menu" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="#i-menu-open"/></svg><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      <button data-tab="status" title="Status"><svg class="icon" aria-hidden="true"><use href="#i-status"/></svg><span>Status</span></button>
+      <button data-tab="test" title="Test"><svg class="icon" aria-hidden="true"><use href="#i-test"/></svg><span>Test</span></button>
+      <h2>Settings</h2>
+      <button data-tab="Transcription" title="Transcription"><svg class="icon" aria-hidden="true"><use href="#i-transcription"/></svg><span>Transcription</span></button>
+      <button data-tab="LLM" title="LLM"><svg class="icon" aria-hidden="true"><use href="#i-llm"/></svg><span>LLM</span></button>
+      <button data-tab="Location" title="Location"><svg class="icon" aria-hidden="true"><use href="#i-location"/></svg><span>Location</span></button>
+      <h2>System</h2>
+      <button data-tab="models" title="Models"><svg class="icon" aria-hidden="true"><use href="#i-models"/></svg><span>Models</span></button>
+      <button data-tab="logs" title="Logs"><svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg><span>Logs</span></button>
+      <button data-tab="update" title="Software Update"><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg><span>Software Update</span></button>
+    </nav>
+    <main>
+      <h2 id="page-title"></h2>
+      <section id="tab-status" class="tab active">
+        <div id="status-cards" class="cards"></div>
+      </section>
 
-    <section id="tab-settings" class="tab">
-      <form id="settings-form" autocomplete="off">
-        <div id="settings-fields"></div>
-        <div class="actions">
-          <button type="submit" class="primary" id="save-settings" disabled>Save</button>
-          <button type="button" id="reset-settings" disabled>Discard changes</button>
-          <span id="settings-message"></span>
-        </div>
-        <p class="muted small">Saved to <code id="settings-file"></code>. Changes apply without a restart; changing the
-          default model, GPU, threads or instance counts reloads the transcription models.</p>
-      </form>
-    </section>
+      <section id="tab-settings" class="tab">
+        <form id="settings-form" autocomplete="off">
+          <div id="settings-fields" class="panel"></div>
+          <div class="actions">
+            <button type="submit" class="primary" id="save-settings" disabled>Save</button>
+            <button type="button" id="reset-settings" disabled>Discard changes</button>
+            <span id="settings-message"></span>
+          </div>
+          <p class="muted small">Saved to <code id="settings-file"></code>. Changes apply without a restart; changing the
+            default model, GPU, threads or instance counts reloads the transcription models.</p>
+        </form>
+      </section>
 
-    <section id="tab-models" class="tab">
-      <h2>Installed transcription models</h2>
-      <table id="installed-models"></table>
-      <h2>Download</h2>
-      <table id="catalog-models"></table>
-      <h2>Ollama models</h2>
-      <div id="ollama-models"></div>
-      <form id="ollama-pull" class="inline">
-        <input id="ollama-name" placeholder="e.g. gemma4:e4b" required>
-        <button type="submit">Pull</button>
-      </form>
-      <h2>Jobs</h2>
-      <div id="jobs"></div>
-    </section>
+      <section id="tab-models" class="tab">
+        <div class="panel"><h3>Installed transcription models</h3><div class="scroll"><table id="installed-models"></table></div></div>
+        <div class="panel"><h3>Download</h3><div class="scroll"><table id="catalog-models"></table></div></div>
+        <div class="panel"><h3>Ollama models</h3>
+        <div id="ollama-models" class="scroll"></div>
+        <form id="ollama-pull" class="inline">
+          <input id="ollama-name" placeholder="e.g. gemma4:e4b" required>
+          <button type="submit">Pull</button>
+        </form></div>
+        <div class="panel"><h3>Jobs</h3><div id="jobs" class="scroll"></div></div>
+      </section>
 
-    <section id="tab-test" class="tab">
-      <form id="test-form">
-        <label>Audio clip <input type="file" id="test-file" accept="audio/*,.wav" required></label>
+      <section id="tab-test" class="tab">
+        <form id="test-form" class="panel">
+          <label>Audio clip <input type="file" id="test-file" accept="audio/*,.wav" required></label>
+          <div class="row">
+            <label>Model A <select id="test-model-a"></select></label>
+            <label>Model B <select id="test-model-b"><option value="">(none)</option></select></label>
+          </div>
+          <label>Prompt (Whisper only; blank uses the default prompt)
+            <textarea id="test-prompt" rows="2"></textarea></label>
+          <button type="submit" class="primary" id="test-run">Transcribe</button>
+          <span id="test-message"></span>
+        </form>
+        <audio id="test-audio" controls hidden></audio>
+        <div id="test-results" class="cards"></div>
+      </section>
+
+      <section id="tab-logs" class="tab">
         <div class="row">
-          <label>Model A <select id="test-model-a"></select></label>
-          <label>Model B <select id="test-model-b"><option value="">(none)</option></select></label>
+          <label>Level <select id="log-level">
+            <option>Debug</option><option selected>Information</option><option>Warning</option><option>Error</option>
+          </select></label>
+          <label>Filter <input id="log-filter" placeholder="text or category"></label>
+          <label class="check"><input type="checkbox" id="log-follow" checked> Follow</label>
         </div>
-        <label>Prompt (Whisper only; blank uses the default prompt)
-          <textarea id="test-prompt" rows="2"></textarea></label>
-        <button type="submit" class="primary" id="test-run">Transcribe</button>
-        <span id="test-message"></span>
-      </form>
-      <audio id="test-audio" controls hidden></audio>
-      <div id="test-results" class="cards"></div>
-    </section>
+        <div id="log-view"></div>
+      </section>
 
-    <section id="tab-logs" class="tab">
-      <div class="row">
-        <label>Level <select id="log-level">
-          <option>Debug</option><option selected>Information</option><option>Warning</option><option>Error</option>
-        </select></label>
-        <label>Filter <input id="log-filter" placeholder="text or category"></label>
-        <label class="check"><input type="checkbox" id="log-follow" checked> Follow</label>
-      </div>
-      <div id="log-view"></div>
-    </section>
-  </main>
+      <section id="tab-update" class="tab">
+        <div class="panel">
+          <div class="field"><label>Software Version</label><div class="control mono" id="update-version"></div></div>
+          <div class="field"><label>Git Commit</label><div class="control mono" id="update-commit"></div></div>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="text" id="update-check"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>Check now</span></button>
+          <button type="button" class="primary" id="update-start" disabled><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg><span>Up to date</span></button>
+        </div>
+        <div class="versions">
+          <span class="tag" id="update-current"></span>
+          <span class="muted" id="update-arrow" hidden>→</span>
+          <span class="tag" id="update-latest" hidden></span>
+          <span class="spacer"></span>
+          <span class="muted small" id="update-checked"></span>
+          <a class="small" id="update-notes" target="_blank" rel="noopener" hidden>Release notes</a>
+        </div>
+        <div id="update-alert" class="alert" role="status" hidden></div>
+        <pre id="update-log"></pre>
+      </section>
+    </main>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>

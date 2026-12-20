@@ -72,9 +72,11 @@ builder.Services.AddSingleton<StreetGeocoder>();
 builder.Services.AddHttpClient("whisper").RemoveAllLoggers();
 builder.Services.AddSingleton<WhisperServerPool>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WhisperServerPool>());
-// Admin UI: settings, model downloads and Ollama pulls.
+// Admin UI: settings, model downloads, Ollama pulls and updates.
 builder.Services.AddSingleton<SettingsStore>();
 builder.Services.AddSingleton<ModelManager>();
+builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
 builder.Services.AddHttpClient("downloads", client =>
 {
     client.Timeout = Timeout.InfiniteTimeSpan;
@@ -91,7 +93,8 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Revalidate the web UI's files, so a browser never runs the old release's script after an update.
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });
 app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI(options => options.SwaggerEndpoint("v1/swagger.json", "OpenScanner API v1"));

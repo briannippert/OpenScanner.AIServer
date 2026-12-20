@@ -187,6 +187,20 @@ public static partial class AdminEndpoints
             }
         }).DisableAntiforgery();
 
+        api.MapGet("/update", (UpdateService updates) => Results.Ok(updates.GetStatus()));
+
+        api.MapPost("/update/check", async (UpdateService updates, CancellationToken ct) => Results.Ok(await updates.CheckAsync(ct)));
+
+        api.MapPost("/update/start", (UpdateService updates, ModelManager models) =>
+        {
+            if (updates.GetStatus().Unsupported is { } reason) return Results.BadRequest(new ApiError(reason));
+            // The restart would cut them off.
+            if (models.Jobs().Any(j => j.State == "running"))
+                return Results.Conflict(new ApiError("A model download is running. Wait for it to finish or cancel it first."));
+            return updates.TryStart() ? Results.Accepted(value: updates.GetStatus())
+                : Results.Conflict(new ApiError("An update is already in progress."));
+        });
+
         api.MapGet("/logs", (LogBuffer logs, long? after, string? level, int? limit) =>
         {
             var min = Enum.TryParse<LogLevel>(level, ignoreCase: true, out var l) ? l : LogLevel.Information;

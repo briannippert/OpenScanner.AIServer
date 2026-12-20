@@ -31,6 +31,7 @@
 # Layout under /opt/openscanner-ai (override with OPENSCANNER_AI_HOME):
 #   app/        the release; replaced wholesale by every update
 #   app.prev/   the previous release, kept for rollback
+#   bin/        update_on_start.sh, which the service runs to apply updates from the web UI
 #   config/     appsettings.json overrides             (kept across updates)
 #   whisper/    models, and a whisper-server/parakeet-server built on this machine
 #               if one was needed (always the case with an NVIDIA GPU)
@@ -44,7 +45,6 @@ LEGACY_UNIT="openscanner-whisper"
 SYSTEMD_DIR="${OPENSCANNER_AI_SYSTEMD_DIR:-/etc/systemd/system}"
 SERVICE_FILE="$SYSTEMD_DIR/$UNIT.service"
 LEGACY_SERVICE_FILE="$SYSTEMD_DIR/$LEGACY_UNIT.service"
-INSTALL_URL="https://github.com/$REPO_SLUG/releases/latest/download/install.sh"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'; BOLD='\033[1m'
 log_info() { echo -e "${BLUE}[INFO]${NC} $1"; }
@@ -102,7 +102,7 @@ while [ $# -gt 0 ]; do
         --yes|-y) ASSUME_DEFAULTS=true ;;
         -h|--help)
             if [ -f "${BASH_SOURCE[0]:-}" ]; then
-                sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             else
                 echo "Options are listed at https://github.com/$REPO_SLUG#installer-reference"
             fi
@@ -676,6 +676,16 @@ if [ -f "$SERVICE_FILE" ]; then
 else
     UNIT_CREATED=true
 fi
+# Updates from the web UI are swapped in by update_on_start.sh when the service restarts.
+# Releases before self-update do not have it. One left half-done is superseded by this install.
+rm -rf "$HOME_DIR/update"
+SELF_UPDATE=""
+if [ -f "$NEW/scripts/update_on_start.sh" ]; then
+    mkdir -p "$HOME_DIR/bin"
+    install -m 755 "$NEW/scripts/update_on_start.sh" "$HOME_DIR/bin/update_on_start.sh"
+    SELF_UPDATE="ExecStartPre=-/bin/bash $HOME_DIR/bin/update_on_start.sh $HOME_DIR
+Environment=OPENSCANNER_AI_SELF_UPDATE=1"
+fi
 UNIT_TMP=$(mktemp)
 cat > "$UNIT_TMP" <<EOF
 [Unit]
@@ -685,7 +695,8 @@ After=network.target ollama.service
 [Service]
 Type=simple
 User=$RUN_USER
-WorkingDirectory=$HOME_DIR/app/server
+WorkingDirectory=-$HOME_DIR/app/server
+$SELF_UPDATE
 ExecStart=$HOME_DIR/app/server/OpenScanner.AIServer
 Restart=always
 RestartSec=5
@@ -741,7 +752,7 @@ echo -e "   ${BOLD}Status:${NC}  systemctl status $UNIT"
 echo -e "   ${BOLD}Logs:${NC}    journalctl -u $UNIT -f"
 echo -e "   ${BOLD}Health:${NC}  http://${IP_ADDR:-localhost}:$PORT/health"
 echo -e "   ${BOLD}Config:${NC}  $CONFIG"
-echo -e "   ${BOLD}Update:${NC}  curl -fsSL $INSTALL_URL | bash"
+echo -e "   ${BOLD}Update:${NC}  from the web UI (Software Update), or re-run this installer"
 echo ""
 echo -e "   To connect from OpenScanner, set the remote URL to:"
 echo -e "   ${BOLD}http://${IP_ADDR:-localhost}:$PORT${NC}"

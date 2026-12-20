@@ -233,7 +233,8 @@ setup_ollama "$2" "$3" "$4" "$5"
             (app/stub).write_text('#!/bin/sh\nexit 0\n'); (app/stub).chmod(0o755)
         (app/'whisper/VERSION').write_text('v0\n'); (app/'whisper/BACKEND').write_text('cpu\n')
         (app/'whisper/REQUIRES').write_text('\n')
-        for name in ['install.sh', 'apply_update.sh', 'uninstall.sh', 'build_whisper.sh', 'setup_ollama.sh']:
+        for name in ['install.sh', 'apply_update.sh', 'uninstall.sh', 'build_whisper.sh', 'setup_ollama.sh',
+                     'update_on_start.sh']:
             shutil.copy(ROOT/'scripts'/name, app/'scripts'/name)
         tarball = self.root/f'openscanner-ai-{version}.tar.gz'
         with tarfile.open(tarball, 'w:gz') as tar: tar.add(app, arcname='openscanner-ai')
@@ -284,6 +285,11 @@ setup_ollama "$2" "$3" "$4" "$5"
         self.assertIn('Environment=ASPNETCORE_URLS=http://0.0.0.0:8099', unit)
         self.assertIn(f'Environment=OPENSCANNER_AI_HOME={self.home}', unit)
         self.assertIn(f'ExecStart={self.home}/app/server/OpenScanner.AIServer', unit)
+        # Updates from the web UI: the swap script runs first, even if app/ is missing.
+        self.assertIn(f'ExecStartPre=-/bin/bash {self.home}/bin/update_on_start.sh {self.home}', unit)
+        self.assertIn('Environment=OPENSCANNER_AI_SELF_UPDATE=1', unit)
+        self.assertIn(f'WorkingDirectory=-{self.home}/app/server', unit)
+        self.assertTrue((self.home/'bin/update_on_start.sh').exists())
         self.assertEqual((self.home/'app/VERSION').read_text().strip(), '1.0.0')
         self.assertFalse((self.home/'staging').exists())
         self.assertIn(['systemctl', 'start', 'openscanner-ai'], self.commands())
