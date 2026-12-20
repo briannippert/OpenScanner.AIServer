@@ -176,6 +176,19 @@ with tempfile.TemporaryFile(mode='w+') as log:
         check(status == 200 and 'DefaultState' not in json.loads(config_file.read_text())['Geocoding'], 'null did not remove the override')
         print('PASS: null removes a local override')
 
+        # The history limits of /v2/transmission are settings, and /health reports them.
+        check(call('GET', '/health')[1]['maxHistoryCalls'] == 10, 'default history calls')
+        status, _ = call('PUT', '/admin/api/settings', {'values': {'Address:MaxHistoryCalls': 2, 'Address:MaxHistoryCharacters': 1500}})
+        check(status == 200, status)
+        wait_for(lambda: call('GET', '/health')[1]['maxHistoryCalls'] == 2, 'history limit applied')
+        check(call('GET', '/health')[1]['maxHistoryCharacters'] == 1500, 'history text limit')
+        history = [{'id': f'h{n}', 'text': 'Engine 1 responding.'} for n in range(3)]
+        status, value = call('POST', '/v2/transmission', {'transmission': {'text': 'Engine 1 on scene.'}, 'history': history})
+        check(status == 400 and 'at most 2 calls' in value['error'], (status, value))
+        status, value = call('POST', '/v2/transmission', {'transmission': {'text': 'On scene.'}, 'history': [{'id': 'h', 'text': 'x' * 1501}]})
+        check(status == 400 and '1500 characters' in value['error'], (status, value))
+        print('PASS: history limits are settings, reported by /health and enforced')
+
         check(call('DELETE', '/admin/api/models/parakeet-tdt-test')[0] == 400, 'deleted the default model')
         check(call('POST', '/admin/api/models/download', {'id': '../etc/passwd'})[0] == 400, 'download outside the catalog')
         catalog = {m['id']: m for m in call('GET', '/admin/api/models')[1]['catalog']}
