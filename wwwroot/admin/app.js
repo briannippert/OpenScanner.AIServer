@@ -151,7 +151,7 @@ async function loadStatus() {
       s.gazetteer.length
         ? el('dl', {}, s.gazetteer.map(g => [
             el('dt', {}, `${g.city}, ${g.state}`),
-            el('dd', {}, `${g.streets} streets, ${g.places} places · ${new Date(g.fetchedAtUtc).toLocaleDateString()}`)]))
+            el('dd', {}, `${g.streets} streets, ${g.places} places · ${new Date(g.fetchedAt).toLocaleDateString()}`)]))
         : el('p', { class: 'muted' }, 'None loaded yet.')));
 }
 
