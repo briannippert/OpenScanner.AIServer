@@ -37,6 +37,7 @@ http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--por
 ''')
 whisper.chmod(0o755)
 release = threading.Event()
+arrivals = []  # the model requests in the order they reached the model
 FIELDS = ['placeName', 'address', 'houseNumber', 'street', 'unit', 'city', 'state', 'postalCode', 'country', 'crossStreet']
 
 
@@ -46,11 +47,13 @@ class Ollama(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.headers.get('Transfer-Encoding') == 'chunked':
+            body = b''
             while size := int(self.rfile.readline().strip(), 16):
-                self.rfile.read(size + 2)
+                body += self.rfile.read(size + 2)[:-2]
             self.rfile.readline()
         else:
-            self.rfile.read(int(self.headers['Content-Length']))
+            body = self.rfile.read(int(self.headers['Content-Length']))
+        arrivals.append('correction' if b'Transcript:' in body else 'other')
         release.wait(30)
         body = json.dumps({'done': True, 'done_reason': 'stop', 'message': {
             'role': 'assistant', 'content': json.dumps(dict.fromkeys(FIELDS))}}).encode()
@@ -152,6 +155,23 @@ with tempfile.TemporaryFile(mode='w+') as log, ThreadPoolExecutor(8) as threads:
         assert q['transcription'] == [] and len(done) == 2 and all(r['outcome'] == 'ok' and r['waitMs'] > 0 for r in done), q
         assert 'SECRET' not in json.dumps(q), q
         print('PASS: transcriptions queue per speech model instance, and no transcript text is shown')
+
+        # A correction goes ahead of model requests that were already waiting: a transcript
+        # waits for its correction, which is quick.
+        release = threading.Event()
+        arrivals.clear()
+        first = threads.submit(address)
+        wait_for(lambda: len(queue()['llm']) == 1, 'one request running')
+        behind = [threads.submit(address) for _ in range(2)]
+        wait_for(lambda: len(queue()['llm']) == 3, 'two requests waiting')
+        corrected = threads.submit(transcribe, 'true')
+        wait_for(lambda: any(i['job'] == 'correction' for i in queue()['llm']), 'the correction waiting')
+        release.set()
+        status, text = corrected.result()
+        assert status == 200, text
+        assert all(f.result()[0] == 200 for f in [first, *behind])
+        assert arrivals == ['other', 'correction', 'other', 'other'], arrivals
+        print('PASS: a correction goes ahead of waiting analysis requests')
     except Exception:
         log.seek(0)
         print(log.read()[-4000:])

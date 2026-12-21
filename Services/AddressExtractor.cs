@@ -8,7 +8,7 @@ public sealed record AddressRequest(string? Text, string? DefaultCity = null, st
 
 public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration config, RequestQueue requests) : IDisposable
 {
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly PriorityGate gate = new();
     public int MaxTextLength => 2000;
     private static readonly string[] Fields =
         ["placeName", "address", "houseNumber", "street", "unit", "city", "state", "postalCode", "country", "crossStreet"];
@@ -467,7 +467,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         IReadOnlyList<(int CallIndex, string? Unit, string Event)> Timeline);
 
     /// <summary>Whether no model call is running or waiting, so an optional one delays nobody.</summary>
-    internal bool Idle => gate.CurrentCount > 0;
+    internal bool Idle => gate.Idle;
 
     /// <param name="unsupported">What a first draft stated that no transmission said, when asking again.</param>
     public async Task<IncidentDraft> SummarizeIncidentAsync(IReadOnlyList<IncidentCall> calls, string? service,
@@ -629,13 +629,14 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         int maxTokens, CancellationToken cancellationToken, int numCtx, bool contextual)
     {
         var (model, think, thinkTokens) = ModelFor(contextual);
-        // Calls are serialized (one local model). The per-call timeout starts once this
+        // Calls are serialized (one local model), corrections first: a transcript waits for its
+        // correction, which is quick. The per-call timeout starts once this
         // call has its turn, so a burst of transmissions doesn't time out while queued;
         // the queue wait has its own, longer bound.
         using (var queued = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             queued.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Address:QueueTimeoutSeconds", 300), 1, 3600)));
-            await gate.WaitAsync(queued.Token);
+            await gate.WaitAsync(request.Job == "correction", queued.Token);
         }
         try
         {
@@ -670,5 +671,5 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         finally { gate.Release(); }
     }
 
-    public void Dispose() => gate.Dispose();
+    public void Dispose() { }
 }

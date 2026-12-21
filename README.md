@@ -310,11 +310,11 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 | `MaxHistoryCalls` | `10` | The most history calls a [`/v2/transmission`](#post-v2transmission) request may carry (1–50). More help link follow-ups but make each answer slower. OpenScanner reads this from `/health` and sends no more. |
 | `MaxHistoryCharacters` | `6000` | The most text those calls may carry in all (1,000–40,000). About 4 characters are a token, so raise `ContextWindowTokens` with it. |
 | `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
-| `ContextThink` | `false` | Turns on model thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. |
+| `ContextThink` | `false` | Turns on model thinking for `/v2/transmission` extraction. It is much slower: a few hundred to over 1,000 extra tokens per call. Raise `TimeoutSeconds` with it. On a busy channel it can keep the model busy all the time, which delays analysis and summaries; transcripts are not delayed, because corrections go first. |
 | `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
 | `ReservedVramMb` | `4000` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
-Model calls run one at a time, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and model thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
+Model calls run one at a time, transcript corrections first (a transcript isn't returned until it is corrected, and a correction takes under a second), then in arrival order, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and model thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
 
 ### `Geocoding`
 
