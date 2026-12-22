@@ -60,6 +60,11 @@ internal static class Geo
     public static bool SameState(string? a, string? b) =>
         a is not null && b is not null && Same(StateCode(a), StateCode(b));
 
-    public static string StateCode(string value) => StateNames.Select(s => s.Split(':'))
-        .FirstOrDefault(p => Same(p[0], value) || Same(p[1], value))?[0] ?? value.Trim();
+    public static string StateCode(string value) => Same(value.Trim().TrimEnd('.'), "Mass") ? "MA" :
+        StateNames.Select(s => s.Split(':')).FirstOrDefault(p => Same(p[0], value) || Same(p[1], value))?[0] ?? value.Trim();
+
+    /// <summary>Every way to write a state: its code, its name, and "Mass".</summary>
+    public static IEnumerable<string> StateAliases => StateNames.SelectMany(s => s.Split(':')).Append("Mass");
+
+    public static bool IsState(string value) => StateNames.Any(s => s.StartsWith(StateCode(value) + ":", StringComparison.OrdinalIgnoreCase));
 }

@@ -324,6 +324,7 @@ Model calls run one at a time, transcript corrections first (a transcript isn't 
 | `Benchmark` | `Public_AR_Current` | Census dataset. |
 | `TimeoutSeconds` | `30` | Total queue and request timeout for a provider lookup. |
 | `DefaultCity` / `DefaultState` | `Salem` / `NH` | Locality added to lookups when a transmission does not state one. |
+| `MaxMiles` | `25` | Locations farther than this from the channel's town, region or county get no pin. See [Implausible locations](#implausible-locations). |
 | `PlaceEndpoint` | `https://photon.komoot.io/api/` | Photon instance for business and landmark lookups. |
 | `StreetEndpoint` | `https://photon.komoot.io/api/` | Photon instance for street and building fallbacks. |
 | `Places` | one example entry | Local directory of known businesses and radio aliases. See [Business names](#business-names). |
@@ -783,6 +784,14 @@ When a transmission does not state a city or state, one is added to the lookup q
 Defaults apply only to the lookup. They are never reported as spoken location fields. Blank request values fall back to the server settings; nonblank values are limited to 100 characters with no commas or control characters.
 
 The extraction prompt separates route numbers, radio unit IDs, and registration states from house numbers and incident locality. For example, "28 Taco Bell, California, 677-51-John-4" identifies Taco Bell and a California plate, not a California incident or an address of 28 Taco Bell.
+
+### Implausible locations
+
+A location that is probably wrong gets no pin; the rest of the result is still returned.
+
+- **Plates.** A state followed by plate characters ("New Jersey, Robert, 69, Robert, Sam, Frank") is not the location's state, and "Boston" read out in a plate is not its city. These, names that are not a state, and cities the call does not name are cleared, and the default locality is used. A call that names another state but no town is not looked up.
+- **Distance.** A match must be within `Geocoding:MaxMiles` of a street in the default city, which may also be a county or a [region](#the-city-gazetteer). This needs that city's street list; without it there is no distance check.
+- **State.** Census answers an address it does not know with a similar one elsewhere ("Palo Alto, NH" gives Palo, Iowa). A match in another state than the one looked up is only accepted for the same town, known to be in range, such as a mutual aid call to Methuen, MA from a New Hampshire channel.
 
 ### Numbered street addresses
 

@@ -79,6 +79,42 @@ EXTRACTIONS = {
     'fallback': dict(address='40 Photon St', houseNumber='40', street='Photon St'),
 }
 
+# Calls that used to be pinned in another state, with the answers Census really gives. The first two
+# read out a plate; the others have a city or state that the model made up or misheard.
+def numbered(line, **more):
+    house, street = line.split(' ', 1)
+    return dict(address=line, houseNumber=house, street=street) | more
+PLATE_CALL = '205, go ahead. 28 Hillcrest, New Jersey, Robert, 69, Robert, Sam, Frank. Copy.'
+BOSTON_PLATE = '120 Range, Massachusetts, 5, Boston, Young, Zebra, 5-3.'
+EXTRACTIONS |= {
+    PLATE_CALL: numbered('28 Hillcrest', state='New Jersey'),
+    PLATE_CALL + ' ': numbered('28 Hillcrest', address='28 Hillcrest, New Jersey, 08079', state='New Jersey', postalCode='08079'),
+    BOSTON_PLATE: numbered('120 Range', city='Boston', state='Massachusetts'),
+    'Show me off at 122 Ridge Road.': numbered('122 Ridge Road', state='Emetica'),
+    'Palo Alto, 67 Main Street.': numbered('67 Main Street', city='Palo Alto'),
+    'Seattle, 488 Pine Street, Unit 3.': numbered('488 Pine Street', city='Seattle'),
+    '52 Ash Street, Boston.': numbered('52 Ash Street', city='Boston'),
+    'Mutual aid to Methuen, 17 Quincy Street.': numbered('17 Quincy Street', city='Methuen'),
+    '17 Quincy Street in Methuen, Mass, 2 vehicles.': numbered('17 Quincy Street', city='Methuen', state='Mass'),
+    'Tree down in Temple at 149 Colburn Road.': numbered('149 Colburn Road', state='Temple'),
+    'Out of Mass, 9 Elm Street.': numbered('9 Elm Street', state='Mass'),
+}
+CENSUS_ANSWERS = {
+    '28 Hillcrest, Salem, NH': ('28 HILLCREST RD, SALEM, NH, 03079', 42.77, -71.20),
+    '28 Hillcrest, Salem, New Jersey': ('28 HILLCREST TER, SALEM, NJ, 08079', 39.57, -75.46),
+    '120 Range, Salem, NH': ('120 RANGE RD, SALEM, NH, 03079', 42.78, -71.25),
+    '120 Range, Boston, Massachusetts': ('120 ORANGE ST, BOSTON, MA, 02131', 42.28, -71.12),
+    '122 Ridge Road, Salem, NH': ('122 RIDGE RD, SALEM, SC, 29676', 34.89, -82.97),
+    '67 Main Street, Palo Alto, NH': ('67 MAIN ST, PALO, IA, 52324', 42.06, -91.79),
+    '488 Pine Street, Seattle, NH': ('488 PINE ST, SEATTLE, WA, 98101', 47.61, -122.33),
+    '52 Ash Street, Boston, NH': ('52 ASH ST, BOSTON, MA, 02111', 42.35, -71.06),
+    '17 Quincy Street, Methuen, NH': ('17 QUINCY ST, METHUEN, MA, 01844', 42.73, -71.18),
+    '17 Quincy Street, Methuen, Mass': ('17 QUINCY ST, METHUEN, MA, 01844', 42.73, -71.18),
+    '149 Colburn Road, Temple, NH': ('149 COLBURN RD, TEMPLE, NH, 03084', 42.80, -71.55),
+    '9 Elm Street, Salem, Mass': ('9 ELM ST, SALEM, MA, 01970', 42.52, -70.89),
+}
+census_queries = []
+
 class Backend(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
@@ -101,6 +137,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 'countrycode': 'US', 'type': 'street', 'extent': [-71.2008, 42.7725, -71.194, 42.7684]},
                 'geometry': {'type': 'Point', 'coordinates': [-71.1974, 42.77045]}}]})
         elif parsed.path == '/geocoder':
+            census_queries.append(query['address'][0])
+            if answer := CENSUS_ANSWERS.get(query['address'][0]):
+                self.reply({'result': {'addressMatches': [{'matchedAddress': answer[0], 'coordinates': {'x': answer[2], 'y': answer[1]}}]}})
+                return
             first, city = [p.strip() for p in query['address'][0].split(',')][:2]
             street = first.split(' ', 1)[1]
             matches = [{'matchedAddress': f'{first}, {city.upper()}, NH, 03079', 'coordinates': {'x': -71.1987, 'y': 42.7713}}] \
@@ -133,7 +173,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 self.reply({'elements': [way(i, s, [(i * 10, 43 + i / 1000, -70.9), (i * 10 + 1, 43 + i / 1000, -70.899)])
                     for i, s in enumerate(COAST_STREETS[town], 1)]})
                 return
-            city = next(c for c in ('Salem', 'Nowhere', 'Broken', 'Derry') if f'"name"~"^{c}$",i' in query)
+            city = next((c for c in ('Salem', 'Nowhere', 'Broken', 'Derry') if f'"name"~"^{c}$",i' in query), None)
+            if city is None: self.reply({'elements': []}); return
             overpass_calls[city] = overpass_calls.get(city, 0) + 1
             if city == 'Broken': self.send_error(504); return
             if busy.get(city): busy[city] -= 1; self.send_error(502); return
@@ -241,6 +282,28 @@ with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile(mode='w+') a
         select_answer = None
         assert address('Market Baskett')['geocode'] is None and calls['select'] == 2
         assert calls['streets'] == 0, calls
+
+        # A plate's state (or phonetic city) is not the location: the channel's own town is searched.
+        matched = lambda text: (address(text)['geocode'] or {}).get('matchedAddress')
+        for text in (PLATE_CALL, PLATE_CALL + ' '):
+            result = address(text)
+            assert result['geocode']['matchedAddress'] == '28 HILLCREST RD, SALEM, NH, 03079', result
+            assert result['state'] is None and result['postalCode'] is None and result['address'] == '28 Hillcrest', result
+        result = address(BOSTON_PLATE)
+        assert result['geocode']['matchedAddress'] == '120 RANGE RD, SALEM, NH, 03079' and result['city'] is None, result
+        # Census answers from other states are not pinned; what was heard is still returned.
+        for text in ('Show me off at 122 Ridge Road.', 'Palo Alto, 67 Main Street.', 'Seattle, 488 Pine Street, Unit 3.', '52 Ash Street, Boston.'):
+            result = address(text)
+            assert result['geocode'] is None and result['houseNumber'], result
+        assert '122 Ridge Road, Salem, NH' in census_queries, census_queries
+        # A town just across the border is fine, whether or not the call names its state.
+        assert matched('Mutual aid to Methuen, 17 Quincy Street.') == '17 QUINCY ST, METHUEN, MA, 01844'
+        assert matched('17 Quincy Street in Methuen, Mass, 2 vehicles.') == '17 QUINCY ST, METHUEN, MA, 01844'
+        # A town given as the state is still the town.
+        assert matched('Tree down in Temple at 149 Colburn Road.') == '149 COLBURN RD, TEMPLE, NH, 03084'
+        # Another state without a town is never combined with the channel's town.
+        assert address('Out of Mass, 9 Elm Street.')['geocode'] is None
+        assert not any('Elm' in q for q in census_queries), census_queries
 
         # Cities OpenStreetMap cannot supply, or that fail to download, keep using live search.
         for city in ('Nowhere', 'Broken'):

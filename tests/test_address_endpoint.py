@@ -42,9 +42,9 @@ class Backend(http.server.BaseHTTPRequestHandler):
         if address == 'unavailable': self.send_error(503); return
         if address == 'timeout': time.sleep(3); return
         matches = [] if address == 'missing' else [
-            {'matchedAddress': '123 MAIN ST, NORTH CITY, VA', 'coordinates': {'x': -77.1, 'y': 38.9}}]
+            {'matchedAddress': '123 MAIN ST, NORTH CITY, NH', 'coordinates': {'x': -77.1, 'y': 38.9}}]
         if address == 'ambiguous':
-            matches.append({'matchedAddress': '123 MAIN ST, SOUTH CITY, VA', 'coordinates': {'x': -77.2, 'y': 38.8}})
+            matches.append({'matchedAddress': '123 MAIN ST, SOUTH CITY, NH', 'coordinates': {'x': -77.2, 'y': 38.8}})
         if address.startswith('16 Garabedian'):
             matches[0]['matchedAddress'] = '16 GARABEDIAN DR, SALEM, NH, 03079'
         if address.startswith('16 GarabedianWrong'):
@@ -189,7 +189,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             if text == 'default probe':
                 result.update(callType='other', summary='Incident at 124 Main St.', address='124 Main St',
                               houseNumber='124', street='Main St')
-            if text == 'explicit locality':
+            if text == 'explicit locality, 9 Pine St, Concord, NH':
                 result.update(callType='medical', summary='Medical call at 9 Pine St, Concord, NH.', address='9 Pine St',
                               houseNumber='9', street='Pine St', city='Concord', state='NH')
             if text.startswith('business '): result.update(callType='other', summary='Incident at a business.', placeName=text.removeprefix('business '))
@@ -611,7 +611,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
                 assert (value['location'] if route == '/transmission' else value)['city'] is None
         assert request({'text': 'default probe'}, '/transmission')[0] == 200
         assert geocode_calls[-1][0] == '124 Main St, Salem, NH'
-        status, value = request({'text': 'explicit locality', 'defaultCity': 'Derry', 'defaultState': 'MA'}, '/transmission')
+        status, value = request({'text': 'explicit locality, 9 Pine St, Concord, NH', 'defaultCity': 'Derry', 'defaultState': 'MA'}, '/transmission')
         assert status == 200 and geocode_calls[-1][0] == '9 Pine St, Concord, NH'
         assert value['location']['city'] == 'Concord'
         status, value = request({'text': 'business Coffee Place', 'defaultCity': 'Concord', 'defaultState': 'NH'}, '/transmission')
