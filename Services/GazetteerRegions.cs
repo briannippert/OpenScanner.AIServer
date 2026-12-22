@@ -121,6 +121,20 @@ public sealed partial class Gazetteer
         }
     }
 
+    /// <summary>
+    /// Whether a point is within Geocoding:MaxMiles of a street of the town, or of any town of the region.
+    /// A county's list covers the whole county. Null when that cannot be told because a list is missing.
+    /// </summary>
+    public bool? IsNear(string city, string state, double lat, double lon)
+    {
+        var limit = Math.Clamp(config.GetValue("Geocoding:MaxMiles", 25), 1, 500);
+        var members = RegionTowns(city, state) ?? [new Town(city, state)];
+        var lists = members.Select(t => TryGet(t.City, t.State)).ToList();
+        if (lists.OfType<CityIndex>().Any(l => l.Data.Streets.Any(s => s.Segments.Any(p => Miles(lat, lon, p[4], p[5]) <= limit))))
+            return true;
+        return lists.Count == 0 || lists.Any(l => l is null || l.Data.Streets.Length == 0) ? null : false;
+    }
+
     private static double Miles(double lat1, double lon1, double lat2, double lon2)
     {
         var a = Math.Pow(Math.Sin(double.DegreesToRadians(lat2 - lat1) / 2), 2) + Math.Cos(double.DegreesToRadians(lat1)) *

@@ -9,8 +9,11 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
     public async Task<AddressResponse> EnrichAsync(Dictionary<string, string?> fields, string text, CancellationToken ct,
         string? defaultCity = null, string? defaultState = null)
     {
-        var city = LocationDefaults.Normalize(fields["city"]) ?? LocationDefaults.Normalize(defaultCity) ?? places.DefaultCity;
-        var state = LocationDefaults.Normalize(fields["state"]) ?? LocationDefaults.Normalize(defaultState) ?? places.DefaultState;
+        var homeCity = LocationDefaults.Normalize(defaultCity) ?? places.DefaultCity;
+        var homeState = LocationDefaults.Normalize(defaultState) ?? places.DefaultState;
+        PlateStates.KeepSpokenLocality(fields, text, homeCity, homeState);
+        var city = LocationDefaults.Normalize(fields["city"]) ?? homeCity;
+        var state = LocationDefaults.Normalize(fields["state"]) ?? homeState;
         GeocodeMatch? geocode = null;
         var address = fields["address"];
         var placeName = fields["placeName"];
@@ -32,7 +35,8 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             logger.LogWarning("Discarded a place name that is a radio unit or an incident description");
         }
         // A channel covering several towns: lookups need the one this call is about.
-        var unknownTown = false;
+        // Another state without a town: the channel's town is not in it ("Main Street in Mass" is not Salem, MA).
+        var unknownTown = string.IsNullOrWhiteSpace(fields["city"]) && !Geo.SameState(state, homeState);
         if (gazetteer.RegionTowns(city, state) is { } members)
         {
             if (gazetteer.ResolveTown(members, text, fields["street"], placeName) is { } town)
@@ -75,6 +79,9 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                         ContainsLocality(address!, state) ? null : state }
                         .Where(v => !string.IsNullOrWhiteSpace(v)));
                     resolved = await resolver.ResolveAsync(query, text, ct);
+                    // Census answers an address it does not know with one from another state.
+                    if (resolved.SelectedMatch is { } far && !Plausible(far, city, state, homeCity, homeState))
+                        resolved = new GeocodeResponse(false, []);
                     if (resolved.Matches.Count == 0 && !string.IsNullOrWhiteSpace(fields["houseNumber"]) &&
                         !string.IsNullOrWhiteSpace(fields["street"]))
                     {
@@ -105,6 +112,11 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                     geocode = null;
                     logger.LogWarning("Discarded a geocode conflicting with the extracted numbered street");
                 }
+                if (geocode is not null && !Plausible(geocode, city, state, homeCity, homeState))
+                {
+                    geocode = null;
+                    logger.LogWarning("Discarded a geocode in another state or too far from the channel's area");
+                }
                 if (geocode is not null && usePlaceLookup)
                 {
                     fields["address"] = geocode.MatchedAddress;
@@ -126,6 +138,21 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
         return new AddressResponse(fields["address"], fields["houseNumber"], fields["street"],
             fields["unit"], fields["city"], fields["state"], fields["postalCode"], fields["country"],
             fields["crossStreet"], geocode, placeName);
+    }
+
+    /// <summary>
+    /// Whether a match can be what a call on this channel is about: near the channel's town and in the
+    /// state looked up. A town just across the border may be looked up in the channel's state
+    /// ("Methuen, NH"), so another state is accepted for that same town when it is known to be near.
+    /// </summary>
+    private bool Plausible(GeocodeMatch match, string city, string state, string homeCity, string homeState)
+    {
+        var near = gazetteer.IsNear(homeCity, homeState, match.Latitude, match.Longitude);
+        if (near == false) return false;
+        var parts = match.MatchedAddress.Split(',').Select(p => p.Trim()).ToArray();
+        var matchedState = match.State ?? (parts.Length >= 3 ? parts[2] : null);
+        if (matchedState is null || Geo.SameState(matchedState, state)) return true;
+        return near == true && Geo.Same(match.City ?? parts[1], city);
     }
 
     private static bool ContainsLocality(string address, string value) =>

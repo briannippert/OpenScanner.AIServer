@@ -86,6 +86,8 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
         new("Geocoding:DefaultCity", "Location", "Default city", "string",
             "Used when a transmission names no town."),
         new("Geocoding:DefaultState", "Location", "Default state", "string", "Two-letter code, e.g. NH."),
+        new("Geocoding:MaxMiles", "Location", "Farthest location (miles)", "int",
+            "Locations farther than this from the channel's town, region or county are left off the map.", Default: 25, Min: 1, Max: 500),
         new("Geocoding:Places", "Location", "Known places", "places",
             "Businesses and landmarks dispatch refers to by name."),
         new("Geocoding:Regions", "Location", "Regions", "regions",
