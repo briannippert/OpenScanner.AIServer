@@ -60,7 +60,7 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
             "radio words and street names. Adds about a second per call; the original text is returned as rawText.",
             Default: true),
         new("Correction:KnownFixes", "Transcription", "Known fixes", "fixes",
-            "Applied to every transcript before the LLM, matching whole words, ignoring case. Also shown to the LLM as examples."),
+            "Applied to every transcript before the LLM, matching whole words, ignoring case. The first 20 are also shown to the LLM as examples."),
         new("Correction:TimeoutSeconds", "Transcription", "Correction timeout (s)", "int",
             "On timeout the transcript is returned with only the known fixes applied. Includes waiting for other LLM requests; keep it well under OpenScanner's own 120 s limit.", Default: 60, Min: 1, Max: 300),
 
@@ -269,7 +269,7 @@ public sealed partial class SettingsStore(IConfiguration config, IHostEnvironmen
     {
         clean = null;
         if (value is not JsonArray array) return "Must be a list of fixes.";
-        if (array.Count > 200) return "At most 200 fixes.";
+        if (array.Count > 500) return "At most 500 fixes.";
         KnownFix[] fixes;
         try { fixes = array.Deserialize<KnownFix[]>(JsonOptions) ?? []; }
         catch (JsonException ex) { return "Invalid fix: " + ex.Message; }

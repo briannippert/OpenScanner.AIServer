@@ -189,6 +189,16 @@ with tempfile.TemporaryFile(mode='w+') as log:
         check(status == 400 and '1500 characters' in value['error'], (status, value))
         print('PASS: history limits are settings, reported by /health and enforced')
 
+        # The longest allowed list, with entries of the longest allowed length, is saved whole.
+        fixes = [{'From': f'heard {n} '.ljust(100, 'x'), 'To': 'y' * 100} for n in range(501)]
+        status, value = call('PUT', '/admin/api/settings', {'values': {'Correction:KnownFixes': fixes}})
+        check(status == 400 and 'At most 500 fixes' in str(value), (status, value))
+        status, value = call('PUT', '/admin/api/settings', {'values': {'Correction:KnownFixes': fixes[:500]}})
+        check(status == 200, (status, value))
+        check(json.loads(config_file.read_text())['Correction']['KnownFixes'] == fixes[:500], 'fixes not saved as sent')
+        call('PUT', '/admin/api/settings', {'values': {'Correction:KnownFixes': None}})
+        print('PASS: up to 500 known fixes are accepted')
+
         check(call('DELETE', '/admin/api/models/parakeet-tdt-test')[0] == 400, 'deleted the default model')
         check(call('POST', '/admin/api/models/download', {'id': '../etc/passwd'})[0] == 400, 'download outside the catalog')
         catalog = {m['id']: m for m in call('GET', '/admin/api/models')[1]['catalog']}
