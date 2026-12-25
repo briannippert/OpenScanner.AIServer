@@ -65,6 +65,12 @@ public sealed record IncidentSummaryResponse(string Headline, string Summary, st
 public sealed record TransmissionV2Response(string CallType, string? Service, string Summary,
     string? IncidentStatus, AddressResponse Location, string? RelatedCallId, string? LocationSource);
 
+public sealed record UnitStatusCall(string? Text, string? Speaker);
+public sealed record UnitStatusRequest(IReadOnlyList<UnitStatusCall>? Calls,
+    string? DefaultCity = null, string? DefaultState = null, IReadOnlyList<string>? Towns = null);
+/// <summary>Statuses holds one list per call, in the order sent.</summary>
+public sealed record UnitStatusResponse(IReadOnlyList<IReadOnlyList<UnitStatus>> Statuses);
+
 public sealed class TransmissionOperationFilter : IOperationFilter
 {
     internal static OpenApiSchema ResponseSchema(OperationFilterContext context, bool allowNull = false,
