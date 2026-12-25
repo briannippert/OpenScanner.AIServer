@@ -12,6 +12,7 @@ import threading
 HERE = Path(__file__).resolve().parents[1] / 'eval'
 sys.path.insert(0, str(HERE))
 from eval_common import Calls, category_scores, open_db, ungrounded, v2_request  # noqa: E402
+from grouping_rules import RULES  # noqa: E402
 
 # --- grounding heuristic ---
 assert ungrounded('Engine 1 on scene at 16 Shepherd Ave.', ['Engine 1 on scene', 'smoke detector, 16 Shepherd Ave']) == []
@@ -21,6 +22,33 @@ assert ungrounded('Dispatch advises Patient has chest pain.', ['Fire alarm to Re
 assert ungrounded('Traffic stop at 42 Kelly Road.', ['42, Kelly Road, Mass']) == []
 assert ungrounded(None, ['x']) == []
 print('PASS: summary grounding heuristic')
+
+# --- grouping rules, mirroring OpenScanner's IncidentGrouping ---
+def grouped(first, second, minutes):
+    """The incident of each of two calls; each is (channel, service, callType, address, lat, text)."""
+    rows = {i: {'id': i, 'alphaTag': c[0], 'transcription': c[5], 'timestamp': f'2026-04-09T12:{m:02}:00Z'}
+            for i, c, m in (('a', first, 0), ('b', second, minutes))}
+    insights = {}
+    for i, c in (('a', first), ('b', second)):
+        insights[i] = {'isIncident': 1, 'service': c[1], 'callType': c[2], 'address': c[3], 'lat': c[4], 'lon': c[4] and -71.17}
+        RULES['new'](rows, rows[i], insights)
+    return insights['a'].get('incidentId'), insights['b'].get('incidentId')
+
+
+ems = ('Lawrence EMS', 'fire', 'medical', '393 Chestnut Street', 42.71, 'Difficulty breathing')
+squad = ('Lawrence Fire', 'fire', 'medical', '393 Chestnut St, Lawrence', None, 'Squad 1 respond')
+assert grouped(ems, squad, 2) == ('a', 'a') and grouped(squad, ems, 2) == ('a', 'a')
+assert grouped((*ems[:4], None, ems[5]), squad, 2) == ('a', 'a')   # neither located: the first starts the incident
+assert grouped(ems, squad, 16) == ('a', None)                      # another channel has 15 minutes...
+assert grouped(('Lawrence Fire', *ems[1:]), squad, 50) == ('a', 'a')  # ...the same one an hour
+assert grouped(ems, (*squad[:2], 'alarm', *squad[3:]), 2) == ('a', None)
+assert grouped(ems, (*squad[:3], '391 Chestnut Street', *squad[4:]), 2) == ('a', None)
+assert grouped(ems, (*squad[:4], 42.83, squad[5]), 2) == ('a', 'b')   # coordinates decide between towns
+for address, text, same in [('19 Stickney Road', 'For a male who fell', True), ('19 Stickney Road', 'Out with a plate', False),
+                            ('93 South', 'For a male who fell', False)]:
+    fire = ('Plaistow Fire', 'fire', 'medical', address, None, 'Respond for a fall')
+    assert grouped(fire, ('Plaistow PD', 'police', 'other', address, None, text), 1) == (('a', 'a') if same else (None, None)), (address, text)
+print('PASS: grouping rules match one address across channels')
 
 # --- per-category scores ---
 scores = category_scores([('medical', 'medical'), ('medical', 'other'), (None, 'other'), ([None, 'medical'], None), ('any', 'fire')])

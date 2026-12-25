@@ -31,6 +31,11 @@ def address_key(address):
     return ' '.join(_SUFFIX.get(w, w) for w in words) if len(words) > 1 and words[0].isdigit() else None
 
 
+def names_street(key):
+    """Whether a key says where a call is on any channel. "93 South" is the highway: calls there can be miles apart."""
+    return any(w not in ('n', 's', 'e', 'w', 'northbound', 'southbound', 'eastbound', 'westbound') for w in key.split()[1:])
+
+
 EVENTS = {
     'medical': r"medical|medic|emd|sick|unconscious|unresponsive|breathing|chest pain|cardiac|cpr|overdose|seizure|stroke|"
                r"fall|fell|fallen|injur\w*|bleeding|cutting|suicid\w*|patient|mental|detox|scratched|bitten|lift assist",
@@ -78,10 +83,12 @@ def _stored(calls, insights, call_id):
     return insights[call_id]
 
 
-def _candidates(calls, call, insights, window):
+def _candidates(calls, call, insights, window, ungrouped=False):
+    """Earlier and later incident calls; with ungrouped, also those with an address that are in no incident yet."""
     at = parse_time(call['timestamp'])
     for call_id, other in insights.items():
-        if call_id == call['id'] or not other.get('isIncident') or not other.get('incidentId'):
+        if call_id == call['id'] or not other.get('isIncident') or \
+                not (other.get('incidentId') or ungrouped and other.get('address')):
             continue
         row = calls.get(call_id)
         gap = abs(at - parse_time(row['timestamp']))
@@ -113,21 +120,27 @@ def new(calls, call, insights):
             return
     key = address_key(mine.get('matchedAddress')) or address_key(mine.get('address'))
     best = None
-    for gap, row, other in _candidates(calls, call, insights, SAME_ADDRESS):
+    for gap, row, other in _candidates(calls, call, insights, SAME_ADDRESS, ungrouped=True):
         located = mine.get('lat') is not None and other.get('lat') is not None
         near = located and distance(mine, other) <= RADIUS_METERS
         theirs = address_key(other.get('matchedAddress')) or address_key(other.get('address'))
-        # A channel can cover several towns with a Main Street: coordinates decide when both have them.
-        same = key is not None and key == theirs and (near if located else row['alphaTag'] == call['alphaTag'])
+        same = key is not None and key == theirs
+        # Several towns have a Main Street: coordinates decide when both have them. Without, one house number
+        # and street said on two channels within minutes is one place. Towns are often misheard, so not compared.
+        soon = gap <= NEARBY and (near if located else same and names_street(key))
         if other.get('service') == mine['service']:
-            fits = near and gap <= NEARBY or same and compatible(mine, other)
+            fits = near and gap <= NEARBY or same and compatible(mine, other) and \
+                (near if located else row['alphaTag'] == call['alphaTag'] or soon)
         else:
-            fits = near and gap <= NEARBY and {mine['service'], other.get('service')} == {'police', 'fire'} and \
+            fits = soon and {mine['service'], other.get('service')} == {'police', 'fire'} and \
                 same_event(call['transcription'], mine, row['transcription'], other)
         if fits and (best is None or gap < best[0]):
-            best = gap, other['incidentId']
+            best = gap, row, other
     if best:
-        mine['incidentId'] = best[1]
+        # A matched call that had no incident, having no location, starts this one.
+        _, row, other = best
+        other['incidentId'] = other.get('incidentId') or row['id']
+        mine['incidentId'] = other['incidentId']
     elif mine.get('lat') is not None:
         mine['incidentId'] = call['id']
 

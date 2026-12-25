@@ -141,11 +141,20 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         @"\b(engine|rescue|medic|ambulance|tower|ladder|truck|squad|car|battalion|chief|utility|tanker|forestry)\s*(\d+)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // A tower ladder is one truck with two names: dispatched as "Tower Ladder 1", it answers as "Tower 1".
+    private static readonly Regex TowerLadder = new(@"\btower[\s,-]+ladder(?=[\s,-]*(?:\d|one\b|two\b|three\b|four\b|five\b))",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>The text with a tower ladder called by its short name, "Tower 1".</summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
+    internal static string? ShortUnitNames(string? text) => text is null ? null : TowerLadder.Replace(text, "Tower");
+
     /// <summary>Unit identities and numbers a call names: "engine1", "163", "16".</summary>
     internal static HashSet<string> Identities(string? text)
     {
         var found = new HashSet<string>();
         if (string.IsNullOrWhiteSpace(text)) return found;
+        text = ShortUnitNames(text);
         foreach (Match m in Apparatus.Matches(text)) found.Add(m.Groups[1].Value.ToLowerInvariant() + m.Groups[2].Value);
         foreach (Match m in NumberGroup.Matches(RoadNumber.Replace(TenCode.Replace(ClockTime.Replace(text, " "), " "), " ")))
         {
