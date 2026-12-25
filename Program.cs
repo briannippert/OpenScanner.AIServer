@@ -382,6 +382,24 @@ app.MapPost("/v2/transmission", async (TransmissionV2Request request, AddressExt
 .Produces<TransmissionV2Response>()
 .Produces<ApiError>(400).Produces<ApiError>(502).Produces<ApiError>(503).Produces<ApiError>(504);
 
+app.MapPost("/v2/unit-status", (UnitStatusRequest request, AddressExtractor extractor, Gazetteer gazetteer) =>
+{
+    var calls = request.Calls ?? [];
+    if (calls.Count is 0 or > 500) return Results.BadRequest(new ApiError("calls must contain 1 to 500 transmissions."));
+    if (calls.Any(c => c?.Text is null || c.Text.Length > extractor.MaxTextLength || c.Speaker?.Length > 100))
+        return Results.BadRequest(new ApiError($"Each call needs text of at most {extractor.MaxTextLength:N0} characters and a speaker of at most 100."));
+    if (request.Towns is { Count: > 200 } || request.Towns?.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 100) == true)
+        return Results.BadRequest(new ApiError("towns must be at most 200 names of 1 to 100 characters."));
+    var region = gazetteer.RegionTowns(request.DefaultCity, request.DefaultState);
+    var towns = (request.Towns ?? []).Concat(region?.Select(t => t.City) ?? [])
+        .Where(t => region is not null || !Geo.Same(t, request.DefaultCity ?? "")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    return Results.Ok(new UnitStatusResponse(calls
+        .Select(c => UnitStatusReader.Read(c.Text!, c.Speaker, towns, region is not null)).ToList()));
+})
+.WithSummary("Read unit statuses from fire and EMS transmissions")
+.WithDescription("Reads which unit is dispatched, en_route, on_scene, transporting, at_hospital or available from the wording of up to 500 transmissions, by rule and without the model, so it answers at once. speaker is the name of the only field radio heard, for calls that do not name their unit. A null unit means every unit on the incident (\"all companies available\"). Unclear wording gives no status. towns names other towns whose units may be heard, so \"Windham Engine 3\" is not read as the channel's own Engine 3; on a region's channel only units named with their town are returned.")
+.Produces<UnitStatusResponse>().Produces<ApiError>(400);
+
 app.MapPost("/v2/incident/summary", async (IncidentSummaryRequest request, AddressExtractor extractor,
     IncidentSummarizer summarizer, HttpContext context, ILogger<Program> logger) =>
 {

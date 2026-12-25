@@ -318,7 +318,7 @@ with tempfile.TemporaryFile(mode='w+') as log:
             assert 'Swagger UI' in response.read().decode()
         with urllib.request.urlopen(base_url + '/swagger/v1/swagger.json') as response:
             spec = json.load(response)
-        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission', '/v2/transmission', '/v2/incident/summary'}
+        assert set(spec['paths']) == {'/health', '/models', '/transcribe', '/address', '/geocode', '/transmission', '/v2/transmission', '/v2/incident/summary', '/v2/unit-status'}
         for path in ['/transmission', '/v2/transmission']:
             transmission_schema = spec['paths'][path]['post']['responses']['200']['content']['application/json']['schema']
             assert len(transmission_schema['oneOf']) == 2

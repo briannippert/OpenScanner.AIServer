@@ -41,6 +41,7 @@ jobs:
               python3 tests/test_queue.py
               python3 tests/test_correction.py
               python3 tests/test_fire_terms.py
+              python3 tests/test_unit_status.py
           - name: Installer, self-update and evaluation tooling
             run: |
               python3 tests/test_ollama_setup.py

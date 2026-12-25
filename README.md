@@ -344,6 +344,7 @@ Model calls run one at a time, transcript corrections first (a transcript isn't 
 | [`POST /transmission`](#post-transmission) | Extract incident metadata and location from a transcript |
 | [`POST /v2/transmission`](#post-v2transmission) | The same for the newest call, using earlier calls and radio IDs as context |
 | [`POST /v2/incident/summary`](#post-v2incidentsummary) | One headline, summary and timeline for all transmissions of an incident |
+| [`POST /v2/unit-status`](#post-v2unit-status) | What fire and EMS transmissions say about each unit, read by rule |
 | [`POST /address`](#post-address) | Extract and geocode a location from a transcript |
 | [`POST /geocode`](#post-geocode) | Standalone US street-address lookup |
 
@@ -641,6 +642,24 @@ What the server enforces rather than trusting the model:
 - `status` is the latest `incidentStatus` supplied, never the model's guess. `units` are the timeline units and the callers' aliases, without Dispatch.
 
 On 22 incidents (61 calls) built from the reviewed sequence labels, `qwen3:4b` took a median of 4.8 s. `callType` matched the labels for 18 of 22 incidents. On the first attempt, summaries routinely added outcomes no transmission stated ("the incident was resolved with the child safe", "a false alarm", "the patient was stabilized"). Those sentences are now dropped, at about one sentence per incident, so summaries are shorter but stated. Errors that remain come from the transcripts ("Plane 93" for Route 93) or from the model, such as a walk-in medical at the station headlined as a fire alarm. `eval/evaluate_incidents.py` reproduces the measurement from a support package and its sequence labels.
+
+### POST /v2/unit-status
+
+Reads which unit is `dispatched`, `en_route`, `on_scene`, `transporting`, `at_hospital` or `available` from the wording of fire and EMS transmissions. It uses rules, not the model, so it answers at once and can be used on every transmission, including those `/v2/transmission` calls chatter ("Rescue 2, you're available").
+
+```bash
+curl http://localhost:8090/v2/unit-status \
+  -H 'Content-Type: application/json' \
+  -d '{"defaultCity": "Salem", "defaultState": "NH", "towns": ["Windham"],
+       "calls": [{"text": "Off at Holy Family, 5.4.", "speaker": "Rescue 1"}]}'
+```
+
+`calls` holds 1 to 500 transmissions. The response's `statuses` has one list for each, here `[[{"unit": "Rescue 1", "status": "at_hospital"}]]`.
+
+- `speaker` names the only field radio heard, for transmissions that do not name their unit.
+- A null `unit` means every unit on the incident ("all companies available").
+- `towns` are other towns whose units may be heard, so "Windham Engine 3" is not taken for the channel's own Engine 3. On a region's channel, only units named with their town are returned.
+- Questions, conditions, other people's statuses ("PD on scene") and unclear wording give nothing.
 
 ### POST /address
 
