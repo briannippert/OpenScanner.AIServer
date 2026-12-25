@@ -131,6 +131,32 @@ public sealed class PlaceGeocoder(IHttpClientFactory clients, IConfiguration con
         return result;
     }
 
+    /// <summary>
+    /// Whether a US city, town or village has exactly this name, in any state: a call may name a town across
+    /// the border. A lookup that fails throws, so an unknown name is never taken for a made-up one.
+    /// </summary>
+    public async Task<bool> IsTownAsync(string name, CancellationToken ct)
+    {
+        if (name.Length > 100) return true;
+        var key = "town:" + name.Trim().ToUpperInvariant();
+        if (cache.TryGetValue<bool>(key, out var cached)) return cached;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(Geo.Timeout(config));
+        var url = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+            config["Geocoding:PlaceEndpoint"] ?? "https://photon.komoot.io/api/",
+            new KeyValuePair<string, string?>[] { new("q", name), new("limit", "20"), new("lang", "en"),
+                new("osm_tag", "place:city"), new("osm_tag", "place:town"), new("osm_tag", "place:village") });
+        using var payload = await throttle.GetJsonAsync<JsonDocument>(clients, url, deadline.Token);
+        if (payload?.RootElement.ValueKind != JsonValueKind.Object ||
+            !payload.RootElement.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Missing town search results.");
+        var found = features.EnumerateArray().Any(f => f.ValueKind == JsonValueKind.Object &&
+            f.TryGetProperty("properties", out var p) && p.ValueKind == JsonValueKind.Object &&
+            Same(Text(p, "countrycode"), "US") && Same(Text(p, "name"), name));
+        cache.Set(key, found, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24) });
+        return found;
+    }
+
     private static string? Text(JsonElement value, string field) => Geo.Text(value, field);
     private static bool Same(string? left, string? right) => Geo.Same(left, right);
     private static bool SameState(string? left, string? right) => Geo.SameState(left, right);

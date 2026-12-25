@@ -390,11 +390,11 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 speaker = LocationDefaults.Normalize(h.SourceAlias),
                 talkgroup = LocationDefaults.Normalize(h.TalkgroupAlias),
                 earlierCallType = LocationDefaults.Normalize(h.CallType),
-                earlierSummary = RadioIds.Strip(LocationDefaults.Normalize(h.Summary), radios.Ids, h.Text!),
+                earlierSummary = TransmissionAnalyzer.ShortUnitNames(RadioIds.Strip(LocationDefaults.Normalize(h.Summary), radios.Ids, h.Text!)),
                 units = Units(radios.Of(index)),
                 sharesUnitWithCurrent = radios.Shared(index) ? true : (bool?)null,
                 differentUnits = radios.Disjoint(index) ? true : (bool?)null,
-                text = FireTerms.Normalize(h.Text!)
+                text = FireTerms.Normalize(TransmissionAnalyzer.ShortUnitNames(h.Text!))
             }),
             current = new
             {

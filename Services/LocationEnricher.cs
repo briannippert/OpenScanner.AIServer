@@ -74,34 +74,21 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                 }
                 else
                 {
-                    var query = string.Join(", ", new[] { address,
-                        ContainsLocality(address!, city) ? null : city,
-                        ContainsLocality(address!, state) ? null : state }
-                        .Where(v => !string.IsNullOrWhiteSpace(v)));
-                    resolved = await resolver.ResolveAsync(query, text, ct);
-                    // Census answers an address it does not know with one from another state.
-                    if (resolved.SelectedMatch is { } far && !Plausible(far, city, state, homeCity, homeState))
-                        resolved = new GeocodeResponse(false, []);
-                    if (resolved.Matches.Count == 0 && !string.IsNullOrWhiteSpace(fields["houseNumber"]) &&
-                        !string.IsNullOrWhiteSpace(fields["street"]))
+                    (resolved, geocode) = await LookUpAsync(address!, city, state);
+                    // The model takes an apartment complex or a stray word after the street for a city
+                    // ("393 Chestnut Street, Parkside West"). When no such town exists, the address is in the channel's.
+                    if (geocode is null && resolved.Matches.Count == 0 && numberedStreet &&
+                        !string.IsNullOrWhiteSpace(fields["city"]) && !Geo.Same(city, homeCity) && Geo.SameState(state, homeState) &&
+                        gazetteer.RegionTowns(homeCity, homeState) is null && !await places.IsTownAsync(city, ct))
                     {
-                        // A verified OSM building does not require Census coverage. Only
-                        // fall through to street-name repair when no building candidates exist.
-                        try
+                        var line = $"{fields["houseNumber"]} {fields["street"]}";
+                        var (local, found) = await LookUpAsync(line, homeCity, homeState);
+                        if ((found ?? local.SelectedMatch) is not null)
                         {
-                            var building = await places.SearchAddressAsync(fields["houseNumber"]!, fields["street"]!, city, state, ct);
-                            geocode = building.SelectedMatch;
-                            if (building.Matches.Count > 0)
-                                resolved = building;
+                            (resolved, geocode, city, state) = (local, found, homeCity, homeState);
+                            fields["address"] = line;
+                            fields["city"] = fields["postalCode"] = null;
                         }
-                        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException ||
-                            ex is OperationCanceledException && !ct.IsCancellationRequested)
-                        {
-                            logger.LogWarning("Building lookup unavailable ({FailureType}); trying street lookup", ex.GetType().Name);
-                        }
-                        if (resolved.Matches.Count == 0)
-                            geocode = await streets.ResolveAsync(fields["houseNumber"]!, fields["street"]!,
-                                city, state, fields["crossStreet"], ct);
                     }
                 }
                 geocode ??= resolved.SelectedMatch;
@@ -138,6 +125,33 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
         return new AddressResponse(fields["address"], fields["houseNumber"], fields["street"],
             fields["unit"], fields["city"], fields["state"], fields["postalCode"], fields["country"],
             fields["crossStreet"], geocode, placeName);
+
+        async Task<(GeocodeResponse Resolved, GeocodeMatch? Match)> LookUpAsync(string line, string inCity, string inState)
+        {
+            var query = string.Join(", ", new[] { line,
+                ContainsLocality(line, inCity) ? null : inCity,
+                ContainsLocality(line, inState) ? null : inState }
+                .Where(v => !string.IsNullOrWhiteSpace(v)));
+            var resolved = await resolver.ResolveAsync(query, text, ct);
+            // Census answers an address it does not know with one from another state.
+            if (resolved.SelectedMatch is { } far && !Plausible(far, inCity, inState, homeCity, homeState))
+                resolved = new GeocodeResponse(false, []);
+            if (resolved.Matches.Count > 0 || !numberedStreet) return (resolved, null);
+            // A verified OSM building does not require Census coverage. Only
+            // fall through to street-name repair when no building candidates exist.
+            try
+            {
+                var building = await places.SearchAddressAsync(fields["houseNumber"]!, fields["street"]!, inCity, inState, ct);
+                if (building.Matches.Count > 0) return (building, building.SelectedMatch);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException ||
+                ex is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Building lookup unavailable ({FailureType}); trying street lookup", ex.GetType().Name);
+            }
+            return (resolved, await streets.ResolveAsync(fields["houseNumber"]!, fields["street"]!,
+                inCity, inState, fields["crossStreet"], ct));
+        }
     }
 
     /// <summary>

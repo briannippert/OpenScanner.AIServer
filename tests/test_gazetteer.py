@@ -97,6 +97,9 @@ EXTRACTIONS |= {
     'Mutual aid to Methuen, 17 Quincy Street.': numbered('17 Quincy Street', city='Methuen'),
     '17 Quincy Street in Methuen, Mass, 2 vehicles.': numbered('17 Quincy Street', city='Methuen', state='Mass'),
     'Tree down in Temple at 149 Colburn Road.': numbered('149 Colburn Road', state='Temple'),
+    '12 Pelham Road, Parkside West, for a fall.': numbered('12 Pelham Road', address='12 Pelham Road, Parkside West', city='Parkside West'),
+    'Windham, 12 Pelham Road.': numbered('12 Pelham Road', city='Windham'),
+    'Unchecked, 12 Pelham Road.': numbered('12 Pelham Road', city='Unchecked'),
     'Out of Mass, 9 Elm Street.': numbered('9 Elm Street', state='Mass'),
 }
 CENSUS_ANSWERS = {
@@ -113,6 +116,8 @@ CENSUS_ANSWERS = {
     '149 Colburn Road, Temple, NH': ('149 COLBURN RD, TEMPLE, NH, 03084', 42.80, -71.55),
     '9 Elm Street, Salem, Mass': ('9 ELM ST, SALEM, MA, 01970', 42.52, -70.89),
 }
+NOT_FOUND = ('Parkside West', 'Windham', 'Unchecked')  # Census knows no street in these
+TOWNS = {'Windham': 'US', 'Palo Alto': 'US', 'Seattle': 'US', 'Boston': 'US', 'Parkside West': 'GB'}
 census_queries = []
 
 class Backend(http.server.BaseHTTPRequestHandler):
@@ -128,6 +133,13 @@ class Backend(http.server.BaseHTTPRequestHandler):
         if parsed.path == '/api/channels':
             self.reply(CHANNELS)
         elif parsed.path == '/buildings':
+            if 'osm_tag' in query:
+                assert query['osm_tag'] == ['place:city', 'place:town', 'place:village'], query
+                name = query['q'][0]
+                calls['towns'] = calls.get('towns', 0) + 1
+                if name == 'Unchecked': self.send_error(503); return
+                self.reply({'features': [{'properties': {'name': name, 'countrycode': TOWNS[name]}}] if name in TOWNS else []})
+                return
             calls['buildings'] += 1
             self.reply({'features': []})
         elif parsed.path == '/streets':
@@ -144,7 +156,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             first, city = [p.strip() for p in query['address'][0].split(',')][:2]
             street = first.split(' ', 1)[1]
             matches = [{'matchedAddress': f'{first}, {city.upper()}, NH, 03079', 'coordinates': {'x': -71.1987, 'y': 42.7713}}] \
-                if street in CENSUS_STREETS else []
+                if street in CENSUS_STREETS and city not in NOT_FOUND else []
             self.reply({'result': {'addressMatches': matches}})
         else:
             raise AssertionError(self.path)
@@ -296,6 +308,15 @@ with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile(mode='w+') a
             result = address(text)
             assert result['geocode'] is None and result['houseNumber'], result
         assert '122 Ridge Road, Salem, NH' in census_queries, census_queries
+        # An apartment complex taken for the city: no such town, so the channel's own is searched.
+        for _ in range(2):
+            result = address('12 Pelham Road, Parkside West, for a fall.')
+            assert result['geocode'] and result['geocode']['matchedAddress'] == '12 Pelham Road, SALEM, NH, 03079', result
+            assert result['city'] is None and result['address'] == '12 Pelham Road', result
+        # A real town where the address is not found, or one that could not be checked, is never swapped for the channel's.
+        for city in ('Windham', 'Unchecked'):
+            result = address(f'{city}, 12 Pelham Road.')
+            assert result['geocode'] is None and result['city'] == city, result
         # A town just across the border is fine, whether or not the call names its state.
         assert matched('Mutual aid to Methuen, 17 Quincy Street.') == '17 QUINCY ST, METHUEN, MA, 01844'
         assert matched('17 Quincy Street in Methuen, Mass, 2 vehicles.') == '17 QUINCY ST, METHUEN, MA, 01844'

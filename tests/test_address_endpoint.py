@@ -444,6 +444,12 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert named('v2 named, plate 555-0199', 'New Hampshire, 555-0199.')['relatedCallId'] == 'log_1'
         assert named('v2 named, West Road is clear', 'Two vehicles off West Road.')['relatedCallId'] == 'log_1'
         assert 'relatedCallId' not in named('v2 named, Hill Road', 'Checking Mill Road.')
+        # A tower ladder answers by its short name, but another ladder is another truck.
+        for dispatched in ('Engine 2, Tower Ladder 1, respond.', 'Tower, Ladder 1, respond.'):
+            assert named('v2 named, Tower 1 can handle.', dispatched)['relatedCallId'] == 'log_1', dispatched
+            assert v2_requests[-1]['history'][1]['text'].endswith('Tower 1, respond.'), v2_requests[-1]
+        for dispatched in ('Tower Ladder 2, respond.', 'Ladder 1, respond.'):
+            assert 'relatedCallId' not in named('v2 named, Tower 1 can handle.', dispatched), dispatched
         assert named('v2 named, for Rockingham', 'Calling Rockingham now.')['relatedCallId'] == 'log_1'
         assert 'relatedCallId' not in named('v2 named, for Rockingham', 'Calling Rockingham now.', defaultCity='Rockingham', defaultState='NH')
         status, value = v2('v2 no history', service=None)
