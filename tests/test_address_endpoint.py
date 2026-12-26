@@ -481,6 +481,21 @@ with tempfile.TemporaryFile(mode='w+') as log:
         for change in ({'incidentId': 'log_0'}, {'address': '4 Oak St'}, {'callType': None}, {'timestamp': '2026-11-28T14:01:30Z'}):
             assert 'earlierCallIds' not in explains(**change), change
         assert 'earlierCallIds' not in named('v2 topic, the complaint is swerving.', swerving)
+        # The same house number on a street that sounds the same is one address, whatever the model linked.
+        def at_address(text, first, second, when='2026-11-28T14:04:00Z', type='medical'):
+            return request({'service': 'fire', 'history': [
+                dict(stop, id='log_a', text=first, sourceId=1, sourceAlias=None, timestamp=when, callType=type),
+                dict(stop, id='log_b', text=second, sourceId=1, sourceAlias=None, timestamp='2026-11-28T14:04:30Z', callType='medical')],
+                'transmission': {'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1}}, '/v2/transmission')[1].get('relatedCallId')
+        lift, averill = 'Ambulance 5, 73 East Haverhill Street, second floor.', 'Ambulance 3, 14 Averill Street, outside.'
+        for kind in ('v2 named', 'v2 topic'):
+            assert at_address(f'{kind}, going to be 73 East Averill Street.', lift, averill) == 'log_a', kind
+        assert at_address('v2 named, going to be 14 Averill Street.', lift, averill) == 'log_b'
+        # Not another number or street, a call long ago, or one that was no incident.
+        assert at_address('v2 topic, going to be 75 East Averill Street.', lift, averill) != 'log_a'
+        assert at_address('v2 topic, going to be 73 Bodwell Street.', lift, averill) != 'log_a'
+        assert at_address('v2 topic, going to be 73 East Averill Street.', lift, averill, when='2026-11-28T13:45:00Z') != 'log_a'
+        assert at_address('v2 topic, going to be 73 East Averill Street.', lift, averill, type=None) != 'log_a'
         # An officer's number links for ten minutes, unless the officer cleared or it is a road.
         officer = '642, start towards the beach for a missing man.'
         def police(text, earlier=officer, service='police', at='2026-11-28T13:57:00Z', **change):
