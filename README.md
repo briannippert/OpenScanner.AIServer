@@ -588,7 +588,7 @@ The response is the `/transmission` response with two more fields, and sometimes
 }
 ```
 
-- `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same field radio, the same address, or, within three minutes of a call that gives no place of its own, the same uncommon words ("blood pressure"); sharing a channel is not enough.
+- `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same field radio, the same address (within 15 minutes, a house number on a street that sounds the same decides, as with "73 East Haverhill Street" and "73 East Averill Street"), or, within three minutes of a call that gives no place of its own, the same uncommon words ("blood pressure"); sharing a channel is not enough.
 - `earlierCallIds`, when present, lists history calls of the last three minutes that this call explains: they had no address and no incident with other calls, and share uncommon words with this one, which says where ("EMD pending for Madeline Court", then the dispatch to 4 Madeline Court). Put them in this call's incident.
 - On a police channel an officer's number ("3-6-3, ...") links a call to that officer's newest incident call of the last ten minutes, unless the officer cleared since or the two calls have different types or places.
 - A call typed `other` that has no place and no link, and says only names, numbers and unit status, or reads out a license on a police channel, is routine chatter (`{}`).

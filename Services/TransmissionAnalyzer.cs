@@ -78,6 +78,10 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             extraction = new AddressExtractor.ContextExtraction(run, null, null);
         }
         var currentText = current.Text!;
+        // The address decides before the model does: it links "73 East Averill Street" to a call at 14
+        // Averill Street, or to nothing, moments after a dispatch to 73 East Haverhill Street.
+        if (SameAddressFollowUp(current, history, extraction.RelatedCallIndex) is { } addressIndex)
+            extraction = extraction with { RelatedCallIndex = addressIndex };
         // A call that gives its own address starts another incident, whoever is speaking. The answer
         // already describes this call, so only the link goes.
         if (extraction.RelatedCallIndex is { } elsewhere && StatesOtherAddress(currentText, extraction.Fields, history[elsewhere]))
@@ -415,6 +419,32 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         }
         return null;
     }
+
+    private static readonly TimeSpan SameAddressWindow = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// The newest incident call of the last few minutes at the address the current call gives: the same
+    /// house number on a street that sounds the same. Null when there is none, or when the call it is
+    /// already linked to (<paramref name="linked"/>) is at that address too.
+    /// </summary>
+    internal static int? SameAddressFollowUp(TransmissionCall current, IReadOnlyList<HistoryCall> history, int? linked)
+    {
+        var mine = Addresses(current.Text!);
+        if (mine.Count == 0 || TransmissionV2Validation.ParseTimestamp(current.Timestamp) is not { } now) return null;
+        bool Same(HistoryCall call) => Addresses(call.Text!).Any(theirs =>
+            mine.Any(own => own.House == theirs.House && SoundsAlike(own.Street, theirs.Street)));
+        if (linked is { } index && Same(history[index])) return null;
+        for (var i = history.Count - 1; i >= 0; i--)
+        {
+            if (TransmissionV2Validation.ParseTimestamp(history[i].Timestamp) is not { } then || now - then > SameAddressWindow) return null;
+            if (LocationDefaults.Normalize(history[i].CallType) is not null && Same(history[i])) return i;
+        }
+        return null;
+    }
+
+    private static List<(string House, string Street)> Addresses(string text) =>
+        HouseAddress.Matches(text).Select(m => (Digits(m.Groups["house"].Value), StreetName(m.Groups["street"].Value)))
+            .Where(a => a.Item2.Length > 0).ToList();
 
     // How soon a detail follows the call it is about.
     private static readonly TimeSpan TopicWindow = TimeSpan.FromMinutes(3);
