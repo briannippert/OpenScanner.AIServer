@@ -828,6 +828,8 @@ A numbered address is tried against these sources in order, stopping at the firs
 
 Multiple plausible addresses, missing cross-street evidence, or provider failures leave `geocode: null`. A Photon street centroid is never returned as a house coordinate.
 
+A house number said twice to be clear is often transcribed as one number: "eleven, one-one Henry Street" becomes `1111 Henry Street`. When none of these steps finds such a number (two or three digits repeated), the lookup is tried once more with the digits once. If that address exists, `address`, `houseNumber` and the summary use it (`11 Henry Street`); otherwise the number stays as transcribed.
+
 ### Streets without a house number
 
 A transmission that names only a street can return an approximate pin with `precision: "street"` and `houseNumber: null`. It requires the exact normalized street name in the requested US town and state; similar names in other towns are rejected. The point is chosen near the center of the combined bounds of that street's mapped segments. This is not a measured midpoint of the street, nor the position of whoever was reported. With the gazetteer loaded, a street spoken without its road type is accepted when exactly one street in the city completes it.

@@ -80,6 +80,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 if scenario == 'unrelated': features = [road('Sheridan Avenue')]
                 if scenario == 'ambiguous': features += [road('Sheperd Avenue')]
             if scenario.startswith('building-') and scenario != 'building-outage': features = []
+            if scenario.startswith('repeated-'): features = []
             if scenario.startswith('center-'):
                 features = [road('Shepherd Avenue')]
                 if scenario == 'center-segments': features += [road('Shepherd Avenue', west=-71.194, east=-71.188)]
@@ -92,7 +93,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
         elif parsed.path == '/geocoder':
             query_address = query['address'][0]
             matches = []
-            if 'Shepherd' not in query_address or scenario == 'exact':
+            if 'Shepherd' not in query_address or scenario in ('exact', 'repeated-exists') or \
+                    scenario == 'repeated-number' and query_address.startswith('27 '):
                 canonical = query_address.split(',')[0]
                 if scenario == 'wrong-number': canonical = '999 Shepard Avenue'
                 suffix = 'CONCORD, NH' if scenario == 'census-wrong-town' else 'SALEM, NH'
@@ -156,14 +158,18 @@ with tempfile.TemporaryFile(mode='w+') as log:
             ('building-invalid-coordinates', False), ('building-outage', True),
             ('center-valid', True), ('center-segments', True), ('center-wrong-town', False),
             ('center-wrong-state', False), ('center-fuzzy', False), ('center-no-point', False),
-            ('center-invalid-point', False)]):
+            ('center-invalid-point', False),
+            # "27, two-seven Shepherd Ave" transcribed as 2727: read as 27 only when 2727 is not found and 27 is.
+            ('repeated-number', True), ('repeated-exists', True), ('repeated-unknown', False)]):
             if index % shards != shard - 1: continue
             if '--centers-only' in sys.argv and not name.startswith('center-'): continue
             scenario, house = name, str(16+index)
+            if name.startswith('repeated-'): house = '2727'
             requested_city = 'Test '+name if name.startswith('center-') else 'Salem'
             count = street_calls
             result = extract()
-            assert result['address'] == (None if name.startswith('center-') else f'{house} Shepherd Ave'), result
+            assert result['address'] == (None if name.startswith('center-') else ('27' if name == 'repeated-number' else house)+' Shepherd Ave'), result
+            if name.startswith('repeated-'): assert result['houseNumber'] == result['address'].split()[0], result
             assert (result['geocode'] is not None) == expected, (name, result)
             if name == 'exact': assert street_calls == count
             if name in ('building-valid', 'building-duplicate', 'building-ambiguous'):
