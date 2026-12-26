@@ -63,6 +63,33 @@ public static class Grounding
         return Grams(Words(text)).Any(g => told.Contains(g) && !heard.Contains(g));
     }
 
+    // "No units responded", "no outcome was reported", "the status was not provided": nobody on the
+    // radio says so, the model only heard no reply.
+    private const string Absence =
+        @"(?:no\s+(?:(?:other|further|additional|specific|responding)\s+)*(?:units?|companies|crews|officers|responders|outcome|resolution|status|details|information)\b" +
+        @"(?:\s+or\s+\w+)?\s+(?:\w+\s+){0,3}?(?:responded|reported|arrived|provided|given|stated|mentioned|dispatched|specified|available)\b[^,.;]*" +
+        @"|(?:the\s+)?(?:\w+\s+){0,2}(?:outcome|status|resolution)\s+(?:was|were|is)\s+(?:not\s+(?:reported|provided|given|stated|mentioned|specified)|unknown)\b[^,.;]*)";
+    private const RegexOptions AbsenceOptions = RegexOptions.IgnoreCase | RegexOptions.Compiled;
+    private static readonly Regex AbsenceFirst = new($@"^{Absence}(?:,?\s*(?:and|but|while|though|although)\s+|[,;]\s*)", AbsenceOptions);
+    private static readonly Regex AbsenceLast = new($@"(?:[,;]?\s*\b(?:and|but|while|though|although|with)\s+|[,;]\s*){Absence}(?=[.!?]?$)", AbsenceOptions);
+    private static readonly Regex AbsenceAnywhere = new($@"\b{Absence}", AbsenceOptions);
+    private static readonly Regex SaidNobody = new(@"\bno\s+(?:other\s+)?(?:units?|companies|crews|officers|ambulances?)\b", AbsenceOptions);
+
+    /// <summary>
+    /// The text without claims that nobody responded or that something was not reported, unless a
+    /// transmission says there are no units. What else the sentence says is kept.
+    /// </summary>
+    public static string WithoutAbsenceClaims(string text, IReadOnlyCollection<string?> sources)
+    {
+        if (!AbsenceAnywhere.IsMatch(text) || sources.Any(s => s is not null && SaidNobody.IsMatch(s))) return text;
+        return string.Join(' ', Sentence.Split(text.Trim()).Select(s =>
+        {
+            if (!AbsenceAnywhere.IsMatch(s)) return s;
+            s = AbsenceLast.Replace(AbsenceFirst.Replace(s, ""), "");
+            return s.Length == 0 || AbsenceAnywhere.IsMatch(s) ? "" : char.ToUpperInvariant(s[0]) + s[1..];
+        }).Where(s => s.Length > 0));
+    }
+
     public static int SentenceCount(string text) => Sentence.Split(text.Trim()).Count(s => s.Length > 0);
 
     /// <summary>The sentences of <paramref name="text"/> that are grounded, in order.</summary>

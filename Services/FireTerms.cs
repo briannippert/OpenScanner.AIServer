@@ -37,9 +37,9 @@ internal static class FireTerms
     private static readonly Regex DispatchName = new(
         $@"(?!\bfire\s+alarms?\b{Described})(?!{Preceded}fire\s+alarm)\bfire\s+alarm\b", Options);
 
-    /// <summary>Rewrites the dispatch center's name to "Dispatch" and response levels to "assignment".</summary>
+    /// <summary>Rewrites the dispatch center's name to "Dispatch" and response levels to "assignment", and joins ages read digit by digit.</summary>
     internal static string Normalize(string text) =>
-        DispatchName.Replace(AnAssignment.Replace(ResponseLevel.Replace(text, "assignment"), "$1n assignment"), "Dispatch");
+        DispatchName.Replace(AnAssignment.Replace(ResponseLevel.Replace(SpokenAges.Join(text), "assignment"), "$1n assignment"), "Dispatch");
 
     private static readonly Regex OnlyNames = new(@"^(?:\W|\b(?:fire|alarm|dispatch|answering)\b)*$", Options);
 

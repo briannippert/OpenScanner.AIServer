@@ -37,4 +37,40 @@ internal static class RoutineTraffic
 
     /// <summary>True when an ambulance reports taking a patient to a hospital, arriving there, or a refusal.</summary>
     internal static bool HospitalRun(string text) => Hospital.IsMatch(text);
+
+    // What units say about themselves, and the small words around it.
+    private static readonly HashSet<string> StatusWords = new((
+        "scene responding response respond route enroute clear clearing cleared available service quarters returning return tracking track " +
+        "check checks show start starting going with that this from here have over back copy received receive answering answer calling " +
+        "thank thanks good morning evening night please okay yeah stand ready time your you're they're last first name next unit engine rescue " +
+        "medic ambulance paramedic paramedics headquarters dispatch control command center county message ahead right will").Split(' '), StringComparer.Ordinal);
+    private static readonly Regex LowercaseWord = new(@"(?<![\w'])[a-z][a-z']{3,}", RegexOptions.Compiled);
+    private static readonly Regex OpeningWord = new(@"(?:^|[.?!]\s+)(?<word>[A-Z][a-z']{3,})(?=\s+[a-z])", RegexOptions.Compiled);
+    private static readonly Regex RecordsCheck = new(
+        @"\bactive\s+and\s+(?:negative|valid)\b|\b(?:is|he's|she's|license\s+is|comes?\s+back)\s+(?:active|valid)\b|\bexpires\b|" +
+        @"\bvalid\s+(?:license|operator)\b|\b(?:first|last)\s+name\b|\b(?:first|last)\s+of\s+[A-Z]|\bdate\s+of\s+birth\b|\bnegative\s+(?:2[39]|91)\b", Options);
+    // Anything that sounds like an event keeps the call.
+    private static readonly Regex Event = new(
+        @"\b(?:weapon|gun|knife|warrant|suspen|revoked|wanted|stolen|missing|injur|accident|crash|fires?\b|smoke|alarm|activat|detector|" +
+        @"assault|fight|suicid|threat|trespass|domestic|arrest|custody|stop\b|caller|complain|overdose|unconscious|conscious|breath|" +
+        @"seiz|surgery|pain|blood|bleed|fall|fell|sick|patient|male\b|female\b|child|emergency|problem|behavior|psych|gas\b|odou?r|" +
+        @"code\b|working|trapped|rescued?\s+from|help|refusal|transport|hospital|" +
+        @"trees?\b|wires?\b|wound|animal|flood|water|elevator|911\b)", Options);
+    // A street or a crossing: the call says where something is, even when no place could be read from it.
+    private static readonly Regex Somewhere = new(
+        @"\b(?:street|st|road|rd|avenue|ave|drive|lane|court|circle|boulevard|terrace|highway|floor|apartment)\b|\b[A-Z][a-z]+\s+at\s+[A-Z][a-z]+",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// True for traffic about nothing in particular: names, numbers and unit status with no other word
+    /// ("Rockingham, Danville, 142."), and on a police channel a license or name read out. Only for a
+    /// call that has no place, no type and no link to another.
+    /// </summary>
+    internal static bool SaysNothing(string text, string? service)
+    {
+        if (Event.IsMatch(text)) return false;
+        if (service == "police" && RecordsCheck.IsMatch(text)) return true;
+        return !Somewhere.IsMatch(text) && LowercaseWord.Matches(text).All(m => StatusWords.Contains(m.Value)) &&
+            OpeningWord.Matches(text).Select(m => m.Groups["word"].Value.ToLowerInvariant()).All(w => StatusWords.Contains(w) || !SharedWords.IsCommon(w));
+    }
 }

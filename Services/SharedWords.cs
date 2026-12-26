@@ -32,6 +32,9 @@ internal static class SharedWords
         return word;
     }
 
+    /// <summary>Whether the word is heard often enough to be listed.</summary>
+    internal static bool IsCommon(string word) => Stem(word) is var stem && (Everyday.Contains(stem) || Familiar.Contains(stem));
+
     /// <summary>The words of five letters or more that are not heard in call after call.</summary>
     private static HashSet<string> Uncommon(string text) =>
         Word.Matches(text.ToLowerInvariant()).Select(m => Stem(m.Value)).Where(w => !Everyday.Contains(w)).ToHashSet();

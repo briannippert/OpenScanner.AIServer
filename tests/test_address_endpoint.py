@@ -101,6 +101,12 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 if retried: assert 'Family' in data['messages'][0]['content'].split('An earlier draft')[1]
             if first.startswith('swayed'):
                 draft.update(headline='Fire at 16 Shepherd Ave', callType='fire')
+            if first.startswith('nobody'):
+                draft.update(headline='Fall at 29 Hadley Road', callType='medical',
+                             summary='Engine 1 went to 29 Hadley Road for a 67 year old female. No units responded, and no outcome was reported. '
+                                     'No other units responded, and the alarm was reset.', timeline=[{'callIndex': 0, 'unit': None, 'event': 'No units responded'}])
+            if first.startswith('corner'):
+                draft.update(headline='Smoke detector at Brady Ave and Green Acre Drive', summary='The alarm was reset.')
             if first.startswith('nothing grounded'):
                 draft.update(summary='Tower 9 rescued 4 people.', timeline=[])
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -158,7 +164,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 result.update(callType='other', summary='Unit update.')
             if text == 'v2 unit unlinked at 9 Pine St':
                 result.update(address='9 Pine St', houseNumber='9', street='Pine St', locationSource='transmission')
-            if text.startswith('v2 topic'):
+            if text.lower().startswith('v2 topic'):
                 # The model misses the link; only the words both calls say can make it.
                 result.update(callType='other', summary='Update.')
                 if 'Pine St' in text: result.update(address='9 Pine St', houseNumber='9', street='Pine St', locationSource='transmission')
@@ -466,6 +472,32 @@ with tempfile.TemporaryFile(mode='w+') as log:
         assert named('v2 topic, the vehicle on the street.', 'Black vehicle on the street.')['relatedCallId'] is None
         assert named('v2 topic, Tewksbury calling.', 'Go ahead, Tewksbury.')['relatedCallId'] == 'log_1'
         assert named('v2 topic, Tewksbury calling.', 'Go ahead, Tewksbury.', defaultCity='Tewksbury', defaultState='MA')['relatedCallId'] is None
+        # A call that says where explains the one just before it that did not.
+        def explains(**change):
+            earlier = dict(stop, text=swerving, sourceId=1, sourceAlias=None, **change)
+            return request({'service': 'police', 'history': [earlier], 'transmission': {
+                'text': 'v2 topic, swerving at 9 Pine St', 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1}}, '/v2/transmission')[1]
+        assert explains()['earlierCallIds'] == ['log_1'] == explains(incidentId='log_1')['earlierCallIds']
+        for change in ({'incidentId': 'log_0'}, {'address': '4 Oak St'}, {'callType': None}, {'timestamp': '2026-11-28T14:01:30Z'}):
+            assert 'earlierCallIds' not in explains(**change), change
+        assert 'earlierCallIds' not in named('v2 topic, the complaint is swerving.', swerving)
+        # An officer's number links for ten minutes, unless the officer cleared or it is a road.
+        officer = '642, start towards the beach for a missing man.'
+        def police(text, earlier=officer, service='police', at='2026-11-28T13:57:00Z', **change):
+            status, value = request({'service': service, 'history': [dict(stop, text=earlier, sourceId=1, sourceAlias=None, timestamp=at, callType='other', **change)],
+                'transmission': {'text': text, 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1}}, '/v2/transmission')
+            assert status == 200, value
+            return value.get('relatedCallId')
+        assert police('v2 topic. 642. He just swam in.') == 'log_1' == police('v2 topic. 6-4-2, he just swam in.')
+        assert police('v2 topic. 643. He just swam in.') is None and police('v2 topic. 642. He just swam in.', '642, clear.') is None
+        assert police('v2 topic. 642. He just swam in.', at='2026-11-28T13:54:00Z') is None
+        assert police('v2 topic. 101, a car is stopped.', '101, a truck went off on 101.') is None
+        assert police('v2 topic. 642. He just swam in.', service='fire') is None
+        # Belonging to nothing, a hail or a license read out is no incident; a word about an event keeps it.
+        for text in ('V2 TOPIC. Rockingham, Danville, 142.', 'V2 TOPIC. Active and negative, expires in 2028.'):
+            assert request({'service': 'police', 'transmission': {'text': text}}, '/v2/transmission') == (200, {}), text
+        for text in ('V2 TOPIC. Danville, Fire, 142.', 'V2 TOPIC. Danville, Oak Street.', 'V2 TOPIC. The dog ran away.'):
+            assert request({'service': 'police', 'transmission': {'text': text}}, '/v2/transmission')[1]['callType'] == 'other', text
         # Nor when the call gives its own address, comes minutes later, or the earlier one was chatter.
         assert named('v2 topic, swerving at 9 Pine St', swerving)['relatedCallId'] is None
         for change in ({'timestamp': '2026-11-28T14:01:30Z'}, {'callType': None}):
@@ -598,6 +630,19 @@ with tempfile.TemporaryFile(mode='w+') as log:
         # An alarm that becomes a fire is a fire once most calls say so.
         burning = [dict(incident[1], id=f'f{i}', text='Engine 1, heavy smoke, working fire.', callType='fire') for i in range(2)]
         assert summarize([dict(incident[0], text='swayed. ' + incident[0]['text']), *burning])[1]['callType'] == 'fire'
+        # Nobody said that nobody came; the map spells the street; an age read digit by digit is one number.
+        fall = dict(incident[0], text="nobody. Engine 1, 29 Hadley Road, a 67- that's 6-7 year old female fell.", callType='medical',
+                    address='29 Hadley Road', matchedAddress='29 HAWLEY RD, WINDHAM, NH, 03087')
+        status, value = summarize([fall, *incident[1:]])
+        assert value['summary'] == 'Engine 1 went to 29 Hawley Rd for a 67 year old female. The alarm was reset.', value
+        assert value['headline'] == 'Fall at 29 Hawley Rd' and value['timeline'] == [], value
+        assert summarize([dict(fall, matchedAddress=None), *incident[1:]])[1]['headline'] == 'Fall at 29 Hadley Road'
+        assert summarize([dict(fall, matchedAddress='29 MAIN ST, SALEM, NH'), *incident[1:]])[1]['headline'] == 'Fall at 29 Hadley Road', 'another street'
+        # ...unless someone did say it.
+        assert 'No units responded' in summarize([fall, dict(incident[1], text='No units available.'), incident[2]])[1]['summary']
+        corner = dict(incident[0], text='corner. Smoke detector, Brady Ave and Green Acre Drive.', matchedAddress='31 CROSS ST, SALEM, NH')
+        assert summarize([corner, *incident[1:]])[1]['headline'] == 'Smoke detector at 31 Cross St'
+        assert summarize([dict(corner, matchedAddress='31 BRADY AVE, SALEM, NH'), *incident[1:]])[1]['headline'].endswith('Brady Ave and Green Acre Drive')
         # Echoed instructions and invented outcomes are dropped.
         echo = [dict(incident[0], text='echo, 12. ' + incident[0]['text']), *incident[1:]]
         status, value = summarize(echo)
