@@ -74,7 +74,7 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                 }
                 else
                 {
-                    (resolved, geocode) = await LookUpAsync(address!, city, state);
+                    (resolved, geocode) = await LookUpAsync(address!, city, state, fields["houseNumber"]);
                     // The model takes an apartment complex or a stray word after the street for a city
                     // ("393 Chestnut Street, Parkside West"). When no such town exists, the address is in the channel's.
                     if (geocode is null && resolved.Matches.Count == 0 && numberedStreet &&
@@ -82,7 +82,7 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                         gazetteer.RegionTowns(homeCity, homeState) is null && !await places.IsTownAsync(city, ct))
                     {
                         var line = $"{fields["houseNumber"]} {fields["street"]}";
-                        var (local, found) = await LookUpAsync(line, homeCity, homeState);
+                        var (local, found) = await LookUpAsync(line, homeCity, homeState, fields["houseNumber"]);
                         if ((found ?? local.SelectedMatch) is not null)
                         {
                             (resolved, geocode, city, state) = (local, found, homeCity, homeState);
@@ -91,18 +91,21 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
                         }
                     }
                 }
-                geocode ??= resolved.SelectedMatch;
-                if (geocode is not null && !string.IsNullOrWhiteSpace(fields["houseNumber"]) &&
-                    !MatchesNumberedAddress(fields["houseNumber"]!, fields["street"], geocode,
-                        city, state, resolved.Matches.Count <= 1))
+                geocode = Checked(geocode ?? resolved.SelectedMatch, resolved, fields["houseNumber"]);
+                // "Eleven, one-one Henry Street" is transcribed as "1111 Henry Street". Only a number that
+                // is nowhere to be found is read that way, and only when the address then exists.
+                if (geocode is null && numberedStreet && SaidTwice(fields["houseNumber"]!) is { } once)
                 {
-                    geocode = null;
-                    logger.LogWarning("Discarded a geocode conflicting with the extracted numbered street");
-                }
-                if (geocode is not null && !Plausible(geocode, city, state, homeCity, homeState))
-                {
-                    geocode = null;
-                    logger.LogWarning("Discarded a geocode in another state or too far from the channel's area");
+                    var twice = fields["houseNumber"]!.Trim();
+                    var (single, found) = await LookUpAsync($"{once} {fields["street"]}", city, state, once);
+                    geocode = Checked(found ?? single.SelectedMatch, single, once);
+                    if (geocode is not null)
+                    {
+                        fields["houseNumber"] = once;
+                        fields["address"] = $"{once} {fields["street"]}";
+                        if (fields.GetValueOrDefault("summary") is { } summary)
+                            fields["summary"] = Regex.Replace(summary, $@"\b{twice}(?=,?\s+{Regex.Escape(fields["street"]!)})", once, RegexOptions.IgnoreCase);
+                    }
                 }
                 if (geocode is not null && usePlaceLookup)
                 {
@@ -126,7 +129,24 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             fields["unit"], fields["city"], fields["state"], fields["postalCode"], fields["country"],
             fields["crossStreet"], geocode, placeName);
 
-        async Task<(GeocodeResponse Resolved, GeocodeMatch? Match)> LookUpAsync(string line, string inCity, string inState)
+        // The match, unless it is not the address that was looked up.
+        GeocodeMatch? Checked(GeocodeMatch? match, GeocodeResponse from, string? house)
+        {
+            if (match is not null && !string.IsNullOrWhiteSpace(house) &&
+                !MatchesNumberedAddress(house, fields["street"], match, city, state, from.Matches.Count <= 1))
+            {
+                match = null;
+                logger.LogWarning("Discarded a geocode conflicting with the extracted numbered street");
+            }
+            if (match is not null && !Plausible(match, city, state, homeCity, homeState))
+            {
+                match = null;
+                logger.LogWarning("Discarded a geocode in another state or too far from the channel's area");
+            }
+            return match;
+        }
+
+        async Task<(GeocodeResponse Resolved, GeocodeMatch? Match)> LookUpAsync(string line, string inCity, string inState, string? house)
         {
             var query = string.Join(", ", new[] { line,
                 ContainsLocality(line, inCity) ? null : inCity,
@@ -141,7 +161,7 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             // fall through to street-name repair when no building candidates exist.
             try
             {
-                var building = await places.SearchAddressAsync(fields["houseNumber"]!, fields["street"]!, inCity, inState, ct);
+                var building = await places.SearchAddressAsync(house!, fields["street"]!, inCity, inState, ct);
                 if (building.Matches.Count > 0) return (building, building.SelectedMatch);
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException ||
@@ -149,10 +169,15 @@ public sealed class LocationEnricher(GeocodeResolver resolver, PlaceGeocoder pla
             {
                 logger.LogWarning("Building lookup unavailable ({FailureType}); trying street lookup", ex.GetType().Name);
             }
-            return (resolved, await streets.ResolveAsync(fields["houseNumber"]!, fields["street"]!,
+            return (resolved, await streets.ResolveAsync(house!, fields["street"]!,
                 inCity, inState, fields["crossStreet"], ct));
         }
     }
+
+    private static readonly Regex Repeated = new(@"^([1-9]\d{1,2})\1$", RegexOptions.Compiled);
+
+    /// <summary>"11" for "1111", a house number that may have been said twice to be clear; otherwise null.</summary>
+    internal static string? SaidTwice(string house) => Repeated.Match(house.Trim()) is { Success: true } m ? m.Groups[1].Value : null;
 
     /// <summary>
     /// Whether a match can be what a call on this channel is about: near the channel's town and in the
