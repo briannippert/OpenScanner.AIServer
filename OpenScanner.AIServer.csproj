@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <!-- Repository files the Web SDK would otherwise publish alongside the server. -->
+    <EmbeddedResource Include="Services/RadioWordList.txt" LogicalName="RadioWordList.txt" />
     <Content Update="tests/**;schemas/**;version.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>
 

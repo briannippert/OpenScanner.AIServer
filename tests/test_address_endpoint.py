@@ -158,6 +158,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 result.update(callType='other', summary='Unit update.')
             if text == 'v2 unit unlinked at 9 Pine St':
                 result.update(address='9 Pine St', houseNumber='9', street='Pine St', locationSource='transmission')
+            if text.startswith('v2 topic'):
+                # The model misses the link; only the words both calls say can make it.
+                result.update(callType='other', summary='Update.')
+                if 'Pine St' in text: result.update(address='9 Pine St', houseNumber='9', street='Pine St', locationSource='transmission')
             if text == 'v2 route link':
                 # A link whose only shared evidence is a road number.
                 result.update(callType='traffic_stop', summary='Stop on Route 28.', relatedCallIndex=0)
@@ -451,6 +455,24 @@ with tempfile.TemporaryFile(mode='w+') as log:
         for dispatched in ('Tower Ladder 2, respond.', 'Ladder 1, respond.'):
             assert 'relatedCallId' not in named('v2 named, Tower 1 can handle.', dispatched), dispatched
         assert named('v2 named, for Rockingham', 'Calling Rockingham now.')['relatedCallId'] == 'log_1'
+        # A detail that follows moments later is linked by one rare word or two uncommon ones...
+        swerving = 'Vehicle swerving all over the roadway.'
+        pressure = '28 Brook Street, second floor, for blood pressure.'
+        assert named('v2 topic, the complaint is swerving.', swerving)['relatedCallId'] == 'log_1'
+        assert named('v2 topic, that car swerved again.', swerving)['relatedCallId'] == 'log_1'
+        assert named('v2 topic, says the blood pressure is high.', pressure)['relatedCallId'] == 'log_1'
+        # ...but not by one familiar word, everyday words, or the name of the channel's town.
+        assert named('v2 topic, there is blood.', pressure)['relatedCallId'] is None
+        assert named('v2 topic, the vehicle on the street.', 'Black vehicle on the street.')['relatedCallId'] is None
+        assert named('v2 topic, Tewksbury calling.', 'Go ahead, Tewksbury.')['relatedCallId'] == 'log_1'
+        assert named('v2 topic, Tewksbury calling.', 'Go ahead, Tewksbury.', defaultCity='Tewksbury', defaultState='MA')['relatedCallId'] is None
+        # Nor when the call gives its own address, comes minutes later, or the earlier one was chatter.
+        assert named('v2 topic, swerving at 9 Pine St', swerving)['relatedCallId'] is None
+        for change in ({'timestamp': '2026-11-28T14:01:30Z'}, {'callType': None}):
+            earlier = dict(stop, text=swerving, sourceId=1, sourceAlias=None, **change)
+            status, value = request({'service': 'police', 'history': [earlier], 'transmission': {
+                'text': 'v2 topic, the complaint is swerving.', 'timestamp': '2026-11-28T14:05:00Z', 'sourceId': 1}}, '/v2/transmission')
+            assert status == 200 and value['relatedCallId'] is None, (change, value)
         assert 'relatedCallId' not in named('v2 named, for Rockingham', 'Calling Rockingham now.', defaultCity='Rockingham', defaultState='NH')
         status, value = v2('v2 no history', service=None)
         assert status == 200 and value['callType'] == 'medical' and value['relatedCallId'] is None
