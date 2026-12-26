@@ -574,7 +574,7 @@ curl http://localhost:8090/v2/transmission \
 
 Alias, ID and `callType` strings are at most 100 characters and `summary` at most 500, without control characters. A history timestamp may not be later than `transmission.timestamp`. History is ordered by timestamp when every call has one, and otherwise read oldest first as sent.
 
-The response is the `/transmission` response with two more fields:
+The response is the `/transmission` response with two more fields, and sometimes a third (`earlierCallIds`):
 
 ```json
 {
@@ -589,6 +589,9 @@ The response is the `/transmission` response with two more fields:
 ```
 
 - `relatedCallId` is the `id` of the history call this one continues, or null. Linking requires evidence such as the dispatched unit replying, the same field radio, the same address, or, within three minutes of a call that gives no place of its own, the same uncommon words ("blood pressure"); sharing a channel is not enough.
+- `earlierCallIds`, when present, lists history calls of the last three minutes that this call explains: they had no address and no incident with other calls, and share uncommon words with this one, which says where ("EMD pending for Madeline Court", then the dispatch to 4 Madeline Court). Put them in this call's incident.
+- On a police channel an officer's number ("3-6-3, ...") links a call to that officer's newest incident call of the last ten minutes, unless the officer cleared since or the two calls have different types or places.
+- A call typed `other` that has no place and no link, and says only names, numbers and unit status, or reads out a license on a police channel, is routine chatter (`{}`).
 - **Field radios.** On a repeated or trunked channel `sourceId` is usually the dispatch console that keyed last; the unit is in `speakerChain`/`speakers`. The server treats a radio as a console when it is flagged or aliased as one (`Dispatch`, `Fire Alarm`, ...), or heard with several different radios across the request. A radio is confirmed as a unit when the client flags it `console: false`, aliases it as anything other than a console, or it is heard in at most a third of a history of four or more calls.
   - A confirmed radio heard in both calls supports the model's link. When both calls have field radios and none is shared, the link needs a unit, location or plate named in both texts; a number heard in most of the history or a road number (`Route 28`) is not evidence. Nor are the names of the channel's towns, state and talkgroups, or words like `Road`.
   - A call that gives its own address, with a house number and a street both clearly different from the earlier call's, is never linked to it, whoever is speaking. If only one of them differs it is taken as one address heard two ways (`12 Oakdell Road`, `12 Oakdale Road`). Hospital runs and corrected addresses are exempt.
@@ -629,9 +632,10 @@ curl http://localhost:8090/v2/incident/summary \
 | `calls[].id`, `calls[].text` | yes | 1 to 20 transmissions with unique ids; each text at most 2,000 characters, 8,000 in total. |
 | `calls[].timestamp`, `sourceId`, `sourceAlias`, `talkgroupId`, `talkgroupAlias` | no | As for `/v2/transmission`. Calls are ordered by timestamp when every call has one. |
 | `calls[].callType`, `summary`, `incidentStatus`, `address` | no | What an earlier `/v2/transmission` call returned for this call. |
+| `calls[].matchedAddress` | no | Its `location.geocode.matchedAddress`. The headline and summary use it in place of a misheard street or a list of cross streets. |
 | `service` | no | `police` or `fire`. |
 
-The response holds `headline`, `summary` (one to three sentences), `callType`, `status`, `units`, `timeline` (`callId`, `time`, `unit`, `event` for each transmission that added information) and `omitted`.
+The response holds `headline`, `summary` (one to three sentences), `callType`, `status`, `units`, `timeline` (`callId`, `time`, `unit`, `event` for each transmission that added information) and `omitted`. It never says that no units responded or that something was not reported, unless a transmission says there are no units.
 
 What the server enforces rather than trusting the model:
 

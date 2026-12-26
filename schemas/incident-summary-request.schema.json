@@ -90,6 +90,13 @@
               "null"
             ],
             "maxLength": 200
+          },
+          "matchedAddress": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
           }
         },
         "required": [

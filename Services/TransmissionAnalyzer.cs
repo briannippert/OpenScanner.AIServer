@@ -96,6 +96,9 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         // working the incident it was on. Link it when nothing says it is a new incident.
         if (extraction.RelatedCallIndex is null && UnitFollowUp(current, history, extraction.Fields, radios) is { } unitIndex)
             extraction = extraction with { RelatedCallIndex = unitIndex };
+        if (extraction.RelatedCallIndex is null && service == "police" &&
+            !RoutineTraffic.SaysNothing(currentText, service) && NumberFollowUp(current, history, extraction.Fields) is { } numberIndex)
+            extraction = extraction with { RelatedCallIndex = numberIndex };
         // Nor does it link a detail that follows moments later without naming the unit or place.
         if (extraction.RelatedCallIndex is null &&
             TopicFollowUp(current, history, extraction.Fields, AreaNames(current, history, defaultCity, defaultState)) is { } topicIndex)
@@ -113,6 +116,9 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         var source = AttributeLocation(fields, extraction.LocationSource, currentText, relatedText);
         if (source is null)
             foreach (var field in LocationFields) fields[field] = null;
+        // Belonging to nothing, with no type or place, a hail or a license check is no incident.
+        if (source is null && extraction.RelatedCallIndex is null && fields["callType"] == "other" &&
+            RoutineTraffic.SaysNothing(currentText, fields["service"])) return null;
         // A linked follow-up with no spoken location: the model often links correctly but does
         // not copy the address, so extract it from the related call's own text instead.
         if (source is null && relatedText is not null)
@@ -129,7 +135,26 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             source == AddressExtractor.HistorySource ? relatedText! : currentText, ct, defaultCity, defaultState);
         return new TransmissionV2Response(fields["callType"]!, fields["service"], fields["summary"]!,
             fields["incidentStatus"], location,
-            extraction.RelatedCallIndex is { } i ? LocationDefaults.Normalize(history[i].Id) : null, source);
+            extraction.RelatedCallIndex is { } i ? LocationDefaults.Normalize(history[i].Id) : null, source,
+            source == AddressExtractor.TransmissionSource && ExplainedCalls(current, history, fields, extraction.RelatedCallIndex,
+                AreaNames(current, history, defaultCity, defaultState)) is { Count: > 0 } explained ? explained : null);
+    }
+
+    /// <summary>
+    /// The calls of the last few minutes that could not be placed until this one said where: "EMD
+    /// pending for Madeline Court", then the dispatch to 4 Madeline Court. They share uncommon words
+    /// with it, and have no address and no incident with other calls.
+    /// </summary>
+    internal static IReadOnlyList<string> ExplainedCalls(TransmissionCall current, IReadOnlyList<HistoryCall> history,
+        Dictionary<string, string?> fields, int? relatedIndex, IReadOnlySet<string> areaNames)
+    {
+        if (TransmissionV2Validation.ParseTimestamp(current.Timestamp) is not { } now) return [];
+        return history.Where((call, i) => i != relatedIndex && LocationDefaults.Normalize(call.Id) is not null &&
+            LocationDefaults.Normalize(call.CallType) is not null && LocationDefaults.Normalize(call.Address) is null &&
+            (LocationDefaults.Normalize(call.IncidentId) is not { } incident || incident == call.Id) &&
+            TransmissionV2Validation.ParseTimestamp(call.Timestamp) is { } then && now - then <= TopicWindow &&
+            !StatesOtherAddress(current.Text!, fields, call) && SharedWords.SameTopic(current.Text!, call.Text!, areaNames))
+            .Select(call => call.Id!.Trim()).ToList();
     }
 
     // Ten-codes ("10-4", "10-1") are status words shared by every call, not identities.
@@ -205,7 +230,7 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         return names.OfType<string>().SelectMany(n => Regex.Matches(n.ToLowerInvariant(), @"[a-z][\w']*").Select(m => m.Value)).ToHashSet();
     }
 
-    private static readonly Regex HouseAddress = new(
+    internal static readonly Regex HouseAddress = new(
         @"\b(?<house>\d+(?:\s*-\s*\d+)*)[,\s-]+(?<street>(?:[A-Z][\w']*\s+){1,3}?)(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Court|Ct|Circle|Way|Boulevard|Blvd|Place|Terrace)\b",
         RegexOptions.Compiled);
     private static readonly Regex Correction = new(@"\b(correct(ion|ed|ing)?|make that|should be|instead of|update[ds]?)\b",
@@ -246,11 +271,11 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
 
     private static string Digits(string value) => Regex.Replace(value, @"\D", "");
 
-    private static string StreetName(string street) => string.Concat(Regex.Matches(street.ToLowerInvariant(), @"[a-z0-9]+")
+    internal static string StreetName(string street) => string.Concat(Regex.Matches(street.ToLowerInvariant(), @"[a-z0-9]+")
         .Select(m => m.Value).Where(w => !StreetWords.Contains(w)));
 
     /// <summary>Two spellings a transcription could give one street: at most 40% of the letters differ.</summary>
-    private static bool SoundsAlike(string a, string b)
+    internal static bool SoundsAlike(string a, string b)
     {
         var previous = Enumerable.Range(0, b.Length + 1).ToArray();
         for (var i = 1; i <= a.Length; i++)
@@ -346,6 +371,46 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             if (LocationDefaults.Normalize(call.CallType) is not { } earlier) continue;
             if (fields["callType"] is { } type && type != "other" && type != earlier) return null;
             if (spoken.Any(v => !LocationEnricher.Mentioned(v!, $"{call.Text} {call.Address}"))) return null;
+            return i;
+        }
+        return null;
+    }
+
+    // An officer's number opens a sentence or follows a town: "Rockingham, Kingston, 363.", "3-6-3, the
+    // complaint is swerving". Not the start of a plate or phone number.
+    private static readonly Regex OfficerNumber = new(
+        @"(?:^|[.?!,]\s+)(?:[A-Z][a-z]+,?\s+)?(?<number>[1-9]-\d-\d|[1-9]\d\d)(?=\s*(?:[,.?!]|$))(?!\s*[,.]?\s*\d)", RegexOptions.Compiled);
+    private static readonly Regex OnRoad = new(@"\b(?:on|towards?|along|route|rte)\s+(?<number>\d{3})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly TimeSpan OfficerWindow = TimeSpan.FromMinutes(10);
+
+    private static HashSet<string> Officers(string text)
+    {
+        var found = OfficerNumber.Matches(text).Select(m => Digits(m.Groups["number"].Value)).ToHashSet();
+        found.ExceptWith(OnRoad.Matches(text).Select(m => m.Groups["number"].Value));
+        return found;
+    }
+
+    /// <summary>
+    /// The newest incident call of the last ten minutes that names the same officer by number, unless
+    /// the officer cleared or the current call is of another type or place. Officers change cars, so
+    /// a radio does not follow them, but their number does. Null when there is none.
+    /// </summary>
+    internal static int? NumberFollowUp(TransmissionCall current, IReadOnlyList<HistoryCall> history, Dictionary<string, string?> fields)
+    {
+        var officers = Officers(current.Text!);
+        if (officers.Count == 0 || TransmissionV2Validation.ParseTimestamp(current.Timestamp) is not { } now) return null;
+        var roads = OnRoad.Matches(string.Join('\n', history.Select(h => h.Text).Append(current.Text))).Select(m => m.Groups["number"].Value);
+        officers.ExceptWith(roads);
+        for (var i = history.Count - 1; i >= 0; i--)
+        {
+            var call = history[i];
+            if (TransmissionV2Validation.ParseTimestamp(call.Timestamp) is not { } then || now - then > OfficerWindow) return null;
+            if (!officers.Overlaps(Officers(call.Text!))) continue;
+            if (Cleared.IsMatch(call.Text!)) return null;
+            if (LocationDefaults.Normalize(call.CallType) is not { } earlier) continue;
+            if (fields["callType"] is { } type && type != "other" && type != earlier) return null;
+            if (SpokenFields.Select(f => fields[f]).Any(v => !string.IsNullOrWhiteSpace(v) && LocationEnricher.Mentioned(v, current.Text!) &&
+                !LocationEnricher.Mentioned(v, $"{call.Text} {call.Address}"))) return null;
             return i;
         }
         return null;

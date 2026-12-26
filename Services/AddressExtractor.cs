@@ -445,7 +445,8 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             summary: one to three plain sentences: what was reported, which units responded, and what they
             reported. State an outcome (cleared, reset, transported, extinguished, refused) only when a
             transmission says it. Never add resolved, safe, stable, stabilized, false alarm, no injuries
-            or no further action unless a transmission says exactly that. A street name containing a
+            or no further action unless a transmission says exactly that. Never write that no units responded
+            or that something was not reported: leave it out. A street name containing a
             person's name ("Heather Lee Lane") is a location, not a patient.
             timeline: one entry per transmission that adds information, skipping acknowledgments and
             repeats, with callIndex, unit (the unit speaking or addressed, written as in the text or

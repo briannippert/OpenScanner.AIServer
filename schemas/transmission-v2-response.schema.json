@@ -68,6 +68,14 @@
             null
           ],
           "description": "Which call the location was spoken in; null when there is no location."
+        },
+        "earlierCallIds": {
+          "description": "History calls without a place or incident of their own that this call explains. Absent when there are none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

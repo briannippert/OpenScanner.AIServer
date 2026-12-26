@@ -57,13 +57,18 @@ public sealed record TransmissionV2Request(TransmissionCall? Transmission, IRead
 /// <summary>One transmission of an incident, with the per-call analysis the client already stored.</summary>
 public sealed record IncidentCall(string? Id, string? Text, string? Timestamp = null, long? SourceId = null,
     string? SourceAlias = null, long? TalkgroupId = null, string? TalkgroupAlias = null, string? CallType = null,
-    string? Summary = null, string? IncidentStatus = null, string? Address = null);
+    string? Summary = null, string? IncidentStatus = null, string? Address = null, string? MatchedAddress = null);
 public sealed record IncidentSummaryRequest(IReadOnlyList<IncidentCall>? Calls, string? Service = null);
 public sealed record IncidentTimelineEntry(string CallId, string? Time, string? Unit, string Event);
 public sealed record IncidentSummaryResponse(string Headline, string Summary, string? CallType, string? Status,
     IReadOnlyList<string> Units, IReadOnlyList<IncidentTimelineEntry> Timeline, int Omitted);
+/// <summary>
+/// EarlierCallIds are history calls without a place or incident of their own that this call explains:
+/// the client should put them in this call's incident. Absent when there are none.
+/// </summary>
 public sealed record TransmissionV2Response(string CallType, string? Service, string Summary,
-    string? IncidentStatus, AddressResponse Location, string? RelatedCallId, string? LocationSource);
+    string? IncidentStatus, AddressResponse Location, string? RelatedCallId, string? LocationSource,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? EarlierCallIds = null);
 
 public sealed record UnitStatusCall(string? Text, string? Speaker);
 public sealed record UnitStatusRequest(IReadOnlyList<UnitStatusCall>? Calls,

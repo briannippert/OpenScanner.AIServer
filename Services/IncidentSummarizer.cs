@@ -15,7 +15,7 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
     public async Task<IncidentSummaryResponse> SummarizeAsync(IReadOnlyList<IncidentCall> calls, string? service,
         CancellationToken ct)
     {
-        string?[] Sources(IncidentCall c) => [c.Text, c.SourceAlias, c.TalkgroupAlias, c.Address];
+        string?[] Sources(IncidentCall c) => [c.Text, SpokenAges.Join(c.Text!), c.SourceAlias, c.TalkgroupAlias, c.Address];
         var all = calls.SelectMany(Sources).ToList();
         var draft = await extractor.SummarizeIncidentAsync(calls, service, ct);
         // Told what it made up, the model usually leaves it out. Only while nothing else needs the
@@ -41,7 +41,7 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
         foreach (var (index, unit, evt) in draft.Timeline.DistinctBy(e => e.CallIndex).OrderBy(e => e.CallIndex))
         {
             var call = calls[index];
-            if (Grounding.Ungrounded(evt, Sources(call)).Count > 0)
+            if (Grounding.Ungrounded(evt, Sources(call)).Count > 0 || Grounding.WithoutAbsenceClaims(evt, Sources(call)).Length == 0)
             {
                 logger.LogDebug("Dropped an ungrounded incident timeline entry");
                 omitted++;
@@ -53,7 +53,7 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
         }
 
         var summary = Grounding.EchoesInstructions(draft.Summary, AddressExtractor.IncidentInstructions, all)
-            ? "" : Grounding.KeepGroundedSentences(draft.Summary, all);
+            ? "" : Grounding.WithoutAbsenceClaims(Grounding.KeepGroundedSentences(draft.Summary, all), all);
         omitted += Grounding.SentenceCount(draft.Summary) - Grounding.SentenceCount(summary);
         var callType = PickType(draft.CallType, calls, service);
         // Nothing usable from the model: what the dispatch call was about, else the timeline.
@@ -68,6 +68,13 @@ public sealed class IncidentSummarizer(AddressExtractor extractor, ILogger<Incid
             !NamesOtherType(draft.Headline, callType);
         if (!headlineOk) omitted++;
         var headline = headlineOk ? draft.Headline : FallbackHeadline(callType, calls);
+
+        if (MapAddress.Of(calls) is { } map)
+        {
+            headline = headlineOk ? map.CorrectHeadline(headline) : FallbackHeadline(callType, [.. calls.Select(c => c with { Address = map.Text })]);
+            summary = map.Correct(summary);
+            timeline = timeline.ConvertAll(t => t with { Event = map.Correct(t.Event) });
+        }
 
         // The latest explicitly stated status, from the per-call analysis; never the model's guess.
         var status = calls.Select(c => LocationDefaults.Normalize(c.IncidentStatus)).LastOrDefault(s => s is not null);
@@ -156,7 +163,7 @@ public static class IncidentValidation
                 return $"{at}.text is required and must be at most {maxTextLength} characters.";
             total += c.Text.Length;
             foreach (var (name, value, max) in new[] { ("sourceAlias", c.SourceAlias, MaxLabel), ("talkgroupAlias", c.TalkgroupAlias, MaxLabel),
-                         ("callType", c.CallType, MaxLabel), ("summary", c.Summary, 500), ("address", c.Address, 200) })
+                         ("callType", c.CallType, MaxLabel), ("summary", c.Summary, 500), ("address", c.Address, 200), ("matchedAddress", c.MatchedAddress, 200) })
                 if (value is { } v && (v.Length > max || v.Any(char.IsControl)))
                     return $"{at}.{name} must be at most {max} characters without control characters.";
             if (LocationDefaults.Normalize(c.IncidentStatus) is { } status && !AddressExtractor.IncidentStatuses.Contains(status))
