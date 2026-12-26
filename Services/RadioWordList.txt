@@ -1,0 +1,71 @@
+# Words heard often in 50,713 fire and police radio transcripts, as stems (see SharedWords.Stem).
+# A word both calls say is evidence that they are one incident only when it is uncommon.
+[everyday]
+# in at least 1 of 250 calls: never evidence
+about accident activation active addres advis affirmative again ahead alarm alert alpha ambulance andrew
+answer anyone apartment appreciate assist attention available between black board breath broadway build call
+caller cancel cant charlie check clear coming command compani company confirm consciou contact control could
+county course david department dispatch dont drive edward ending engine family female first floor follow frank
+front going hampshire head headquarter hello henry hospital house kingston ladder lawrence let level lincoln
+look medic medical mileage morn motor negative north noth number operation operator other paramedic park
+parkland patient pend phone please police pride quarter radio receiv receive report request rescue respond
+response return right robert rock rockingham route salem scene second service seven she should show sorry
+sound south speed stand start station statu still street thank that there theyre think three traffic transport
+under unit update valley vehicle warn water well were what where white youre
+[familiar]
+# in at least 1 of 2,500 calls: evidence only together with another uncommon word
+abdominal acces accidental accord acre acros action actually added additional adult advice advise affirm after
+afternoon agent agree airbag allow along already alright alter american andover angel animal another anthony
+anybody anyth apologi apparently appear approach approximately april around arrest arriv arrival arrow asked
+asking assault assign assistance atkinson attach attack attempt auburn austin automatic avenue aware awesome
+back background bailey basement battalion beach because bedford before behind being believ believe bennington
+better birth bleed block blood boston boulevard bravo break brentwood brian bridge bring broadcast brock broke
+broken brook brother brown burn busines callback camera camry candia candy captain cardiac catch caus cause
+cedar center central chair chance chang change channel charl chest chester chevy chief child choose chri
+christma chuck church circle citizen claire clas clean clearance click clos close cluff colin color come
+commander comment commercial committ common community complain complaint complete completely concern concord
+condition connie connor conservation construction continu continue cook copi corner corolla correct correction
+couldnt count counti country couple court cover coverage crash cros cross crossroad cruiser currently damage
+daniel danville deerfield definitely delay delta deployment depot deputy derry description destination detail
+detector determinant didnt different difficulty dinsmore direct direction disabl disregard district dizzy
+dodge doesnt doing domestic door double drill drink driv driver driveway dropp drove earlier eight either
+elderly elevator elliott email emergency employee engin england enjoy enter entrance entry episode epping
+equipment essex evacuat evaluat even eversource every everybody everyone everyth excellent excuse exeter
+experienc expir extra failure faint fall father feel field fifty final fire firearm flash flight florence
+florida force forest forty forward found frame fremont frequency friend fully funny further garage general
+gentleman george gett given giving gonna goodbye governor great green greenfield greenland greenville ground
+group gues hallway hampstead hampton hancock hand handle hang happen happy havent haverhill having hazard
+hazel health heard heart heather heavy hell here highland highway hillsborough history hold homeowner honda
+honor hotel hour how howard hudson hundr husband incident indian individual information injur injuri injury
+inside institute intersection intoxicat investigat investigate investigation involv island issu issue itll
+jackson jame january jennifer jeremy joe joseph keep kelly kenny kensington kevin kitchen lafayette large
+larry later laura lauren least leav leave lens letter liberty licens license lieutenant light line listen
+litchfield little living lobby local locat locate location lock lockout london longer lowell lower maintenance
+making mammoth manager manchester maple mapp march market marsh massachusett master matter matthew maybe
+mcdonald meet member memorial mental mention merrimack merry message methuen michael michelle middle might
+mile minor minut minute miss mobile moment momentarily monitor month morgan mother motion mountain moved
+moving multiple music mutual myself name nashua nashville national nature need neighbor never newcastle
+newington newton night nissan nobody noise normal northampton northbound northwood notifi notification notify
+nottingham november nurs obviou occupant occupi ocean oclock october offer office officer one operat operate
+orange order outside owner oxford packag panel paperwork parent parker parkway parlor parti party pass
+passenger pasta patrick peace pelham people perfect person personnel peter peterborough phoenix photo pick
+pickup picture place plaistow plat plate play plaza pleasant pleasure point policy portable portsmouth
+positive possible possibly pound power pres pressure pretty price primary print prior private probably problem
+proce program project propane property public pull question quick range raymond reach read reading ready
+really reason recall recent record reference refus refusal regard register registration rehab relay releas
+release remain remember reminder remov render repeat requir reset residence resident residential rewound
+richard ridge ring river road roadway robinson rocket rockham rockin rocky roger round runn safety sally
+samuel sarah saying school search searl secur secure security seeing seem seizure senator send serv serve
+servic sett shell sheriff shift shoot shore short shortly shortnes side sign signal silver since single sitt
+sixth slide small smell smith smok smoke somebody someone someth source southampton southbound southern spawn
+speak special spell spoke squad square staff stag stage stair standby star stat state steve stopp store story
+stove stratham stratum strike stroke strong stuck student stuff sturdy subaru subject summer summon super
+superior support suspect suspend suspension suspiciou sweet switch symptom system taken taking talk tanker
+target tell temple terminat terrace terry test their these theyll theyve thing third thirty thoma those though
+thought through throw thunder ticket time timeout today tonight touch toward tower toyota track tractor trail
+trailer train transfer transferr travel triage tried trouble truck trying turn turnpike tuscan twenty two
+tyler unable understand union unknown unresponsive unseen until updat upper upstair utility valid vanity
+vehicl ventilat verbal vermont versu veteran vicinity victor video village violation vomit wait walk walmart
+walter want warrant warren washington wasnt watch weapon wear webster welcome westbound weve which while
+whittier who whole william willow wilson windham window winter wire wonder wont wood woodbury woodland woody
+work worker would wrack wrong yankee year yellow yesterday youll young yourself youve zebra

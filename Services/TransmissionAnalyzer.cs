@@ -96,6 +96,10 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
         // working the incident it was on. Link it when nothing says it is a new incident.
         if (extraction.RelatedCallIndex is null && UnitFollowUp(current, history, extraction.Fields, radios) is { } unitIndex)
             extraction = extraction with { RelatedCallIndex = unitIndex };
+        // Nor does it link a detail that follows moments later without naming the unit or place.
+        if (extraction.RelatedCallIndex is null &&
+            TopicFollowUp(current, history, extraction.Fields, AreaNames(current, history, defaultCity, defaultState)) is { } topicIndex)
+            extraction = extraction with { RelatedCallIndex = topicIndex };
         var fields = extraction.Fields;
         // A linked follow-up the model could only call "other" continues the related incident.
         if (fields["callType"] == "other" && extraction.RelatedCallIndex is { } linked &&
@@ -343,6 +347,28 @@ public sealed class TransmissionAnalyzer(AddressExtractor extractor, LocationEnr
             if (fields["callType"] is { } type && type != "other" && type != earlier) return null;
             if (spoken.Any(v => !LocationEnricher.Mentioned(v!, $"{call.Text} {call.Address}"))) return null;
             return i;
+        }
+        return null;
+    }
+
+    // How soon a detail follows the call it is about.
+    private static readonly TimeSpan TopicWindow = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// The newest incident call of the last few minutes that is about the same thing as the current
+    /// one by the uncommon words both say: "blood pressure is high" after an ambulance was sent for
+    /// blood pressure. Only for a call that gives no place of its own. Null when there is none.
+    /// </summary>
+    internal static int? TopicFollowUp(TransmissionCall current, IReadOnlyList<HistoryCall> history,
+        Dictionary<string, string?> fields, IReadOnlySet<string> areaNames)
+    {
+        if (TransmissionV2Validation.ParseTimestamp(current.Timestamp) is not { } now) return null;
+        if (SpokenFields.Any(f => !string.IsNullOrWhiteSpace(fields[f]) && LocationEnricher.Mentioned(fields[f]!, current.Text!))) return null;
+        for (var i = history.Count - 1; i >= 0; i--)
+        {
+            if (TransmissionV2Validation.ParseTimestamp(history[i].Timestamp) is not { } then || now - then > TopicWindow) return null;
+            if (LocationDefaults.Normalize(history[i].CallType) is not null &&
+                SharedWords.SameTopic(current.Text!, history[i].Text!, areaNames)) return i;
         }
         return null;
     }
