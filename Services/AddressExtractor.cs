@@ -409,8 +409,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
         string[]? Units(IReadOnlySet<long> ids) =>
             ids.Order().Select(radios.Alias).OfType<string>().Distinct().ToArray() is { Length: > 0 } names ? names : null;
         using var result = await GenerateAsync("analysis_context", TransmissionInstructions + "\n" + HistoryInstructions, input, schema,
-            1024, cancellationToken, Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768),
-            contextual: true);
+            1024, cancellationToken, contextual: true);
         var root = result.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != properties.Count ||
             !root.TryGetProperty("relatedCallIndex", out var related))
@@ -525,8 +524,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
             "An earlier draft was rejected because no transmission says: " + string.Join(", ", unsupported) +
             ". Write it again without them, using only what the transmissions say.";
         using var result = await GenerateAsync(unsupported is { Count: > 0 } ? "incident_summary_retry" : "incident_summary",
-            instructions, input, schema, 1024, cancellationToken,
-            Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768), contextual: true);
+            instructions, input, schema, 1024, cancellationToken, contextual: true);
         var root = result.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4 ||
             !root.TryGetProperty("headline", out var headline) || headline.ValueKind != JsonValueKind.String ||
@@ -606,16 +604,22 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     }
 
     /// <summary>
+    /// The context window of every call. Ollama fixes it when it loads a model, so a call with another
+    /// size makes it load the model again, which takes seconds.
+    /// </summary>
+    internal int ContextWindow => Math.Clamp(config.GetValue("Address:ContextWindowTokens", 8192), 4096, 32768);
+
+    /// <summary>
     /// One structured-output call to the local model, serialized with every other LLM call.
     /// <paramref name="job"/> names what it is for on the web UI's Queue page.
     /// </summary>
     internal async Task<JsonDocument> GenerateAsync(string job, string system, string text, object schema,
-        int maxTokens, CancellationToken cancellationToken, int numCtx = 4096, bool contextual = false)
+        int maxTokens, CancellationToken cancellationToken, bool contextual = false)
     {
         using var request = requests.Enter(RequestQueue.Llm, job, ModelFor(contextual).Model);
         try
         {
-            var result = await GenerateAsync(request, system, text, schema, maxTokens, cancellationToken, numCtx, contextual);
+            var result = await GenerateAsync(request, system, text, schema, maxTokens, cancellationToken, contextual);
             request.Succeeded();
             return result;
         }
@@ -627,7 +631,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
     }
 
     private async Task<JsonDocument> GenerateAsync(RequestQueue.Item request, string system, string text, object schema,
-        int maxTokens, CancellationToken cancellationToken, int numCtx, bool contextual)
+        int maxTokens, CancellationToken cancellationToken, bool contextual)
     {
         var (model, think, thinkTokens) = ModelFor(contextual);
         // Calls are serialized (one local model), corrections first: a transcript waits for its
@@ -654,7 +658,7 @@ public sealed class AddressExtractor(IHttpClientFactory clients, IConfiguration 
                 think,
                 keep_alive = "5m",
                 format = schema,
-                options = new { temperature = 0, num_ctx = numCtx, num_predict = maxTokens + thinkTokens },
+                options = new { temperature = 0, num_ctx = ContextWindow, num_predict = maxTokens + thinkTokens },
                 messages = new[] { new { role = "system", content = system }, new { role = "user", content = text } }
             }, ct);
             response.EnsureSuccessStatusCode();

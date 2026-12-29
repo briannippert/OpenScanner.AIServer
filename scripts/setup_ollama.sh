@@ -163,7 +163,7 @@ setup_ollama() {
     log_info "Verifying model loading and structured JSON (model will unload afterward)..."
     verify_payload=$(jq -nc --arg model "$LLM_MODEL" '{model:$model,stream:false,think:false,keep_alive:0,
         format:{type:"object",properties:{ready:{type:"boolean",enum:[true]}},required:["ready"],additionalProperties:false},
-        options:{temperature:0,num_ctx:4096,num_predict:64},
+        options:{temperature:0,num_ctx:8192,num_predict:64},
         messages:[{role:"system",content:"Return only JSON with ready set to true."},{role:"user",content:"Installation check."}]}')
     ollama_api chat "$verify_payload" 180 || return 1
     if [ "$OLLAMA_HTTP_STATUS" != "200" ] || ! jq -e '
