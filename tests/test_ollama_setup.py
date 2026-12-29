@@ -53,7 +53,7 @@ class SetupTests(unittest.TestCase):
                 elif self.path == '/api/chat':
                     owner.assertFalse(data['think']); owner.assertFalse(data['stream'])
                     owner.assertEqual(data['keep_alive'], 0)
-                    owner.assertEqual(data['options']['num_ctx'], 4096)
+                    owner.assertEqual(data['options']['num_ctx'], 8192)
                     owner.assertEqual(data['format']['required'], ['ready'])
                     owner.assertEqual(data['format']['properties']['ready']['enum'], [True])
                     self.reply(200, {'done': True, 'done_reason': 'stop', 'message': {

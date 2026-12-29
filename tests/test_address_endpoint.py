@@ -113,7 +113,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({'done': True, 'message': {'content': json.dumps(draft)}}).encode())
             return
         contextual = 'relatedCallIndex' in data['format']['required']
-        assert data['options']['num_ctx'] == (8192 if contextual else 4096)
+        assert data['options']['num_ctx'] == 8192  # one size for every call, or Ollama reloads the model
         ranking = data['format']['required'] == ['selectedMatchIndex']
         transmission = 'callType' in data['format']['required']
         if not ranking and not transmission: assert data['format']['required']==fields

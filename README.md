@@ -147,7 +147,7 @@ Each release ships a portable CPU build of `whisper-server`. A CUDA build has to
 
 ### LLM model selection
 
-The prompt offers `gemma4:e4b`, `qwen3:4b` (smaller), or a custom model; pressing Enter keeps the configured `Address:Model`. A model is downloaded only if it is missing. The installer then test-loads it with the same settings the API uses (4,096-token context, thinking disabled, JSON Schema output) and unloads it afterwards. Model and URL settings are saved only after this verification succeeds.
+The prompt offers `gemma4:e4b`, `qwen3:4b` (smaller), or a custom model; pressing Enter keeps the configured `Address:Model`. A model is downloaded only if it is missing. The installer then test-loads it with the same settings the API uses (8,192-token context, thinking disabled, JSON Schema output) and unloads it afterwards. Model and URL settings are saved only after this verification succeeds.
 
 ### Local Ollama
 
@@ -306,7 +306,7 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 | `Model` | `gemma4:e4b` | Model used for metadata, address extraction, and candidate selection. |
 | `TimeoutSeconds` | `120` | Bounds each model call once it starts. |
 | `QueueTimeoutSeconds` | `300` | Bounds the wait behind earlier calls, so a burst of transmissions does not time out while queued. |
-| `ContextWindowTokens` | `8192` | Context window for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript (4,096–32,768). Larger windows use more VRAM. |
+| `ContextWindowTokens` | `8192` | Context window of every model call (4,096–32,768), sized for [`/v2/transmission`](#post-v2transmission), which sends call history as well as the transcript. One size for all, as Ollama reloads the model when it changes. Larger windows use more VRAM. |
 | `MaxHistoryCalls` | `10` | The most history calls a [`/v2/transmission`](#post-v2transmission) request may carry (1–50). More help link follow-ups but make each answer slower. OpenScanner reads this from `/health` and sends no more. |
 | `MaxHistoryCharacters` | `6000` | The most text those calls may carry in all (1,000–40,000). About 4 characters are a token, so raise `ContextWindowTokens` with it. |
 | `ContextModel` | `Model` | Ollama model for `/v2/transmission` extraction only. Its location fallback and every other call keep `Model`. |
@@ -314,7 +314,7 @@ On the same 30 Salem calls with Parakeet v2, the LLM made 16 corrections on 11 c
 | `ThinkTokens` | `2048` | Output budget for thinking, on top of the JSON answer's (256–8,192). A call that runs out of budget fails with 502. |
 | `ReservedVramMb` | `4000` | Installer-only estimate of LLM VRAM, subtracted before sizing the Whisper pool. See [GPU memory](#gpu-memory-sharing-a-card-between-whisper-and-the-llm). |
 
-Model calls run one at a time, transcript corrections first (a transcript isn't returned until it is corrected, and a correction takes under a second), then in arrival order, with a 4,096-token context (`ContextWindowTokens` for `/v2/transmission`), a 512-token output limit, and model thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
+Model calls run one at a time, transcript corrections first (a transcript isn't returned until it is corrected, and a correction takes under a second), then in arrival order, with a context of `ContextWindowTokens`, a 512-token output limit, and model thinking disabled. Output is constrained by a JSON Schema and validated again by the server. The model stays warm for five minutes after use.
 
 ### `Geocoding`
 
