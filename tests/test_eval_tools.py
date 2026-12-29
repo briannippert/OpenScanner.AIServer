@@ -50,6 +50,15 @@ for address, text, same in [('19 Stickney Road', 'For a male who fell', True), (
     assert grouped(fire, ('Plaistow PD', 'police', 'other', address, None, text), 1) == (('a', 'a') if same else (None, None)), (address, text)
 print('PASS: grouping rules match one address across channels')
 
+henry = ('Salem Fire', 'fire', 'medical', '11 Henry Street', 42.7916, 'Rescue 1, Medic 1, 11 Henry Street')
+def command(text, channel='Salem Fire', address=None):
+    return channel, 'fire', 'other', address, None, text
+assert grouped(henry, command("Fire alarm to Henry Street Command. We're at the 20-minute mark."), 24) == ('a', 'a')
+assert grouped(henry, command('Henry Street Command', 'Derry FD'), 24) == ('a', None)
+assert grouped(henry, command('North Henry Street Command'), 24) == ('a', None)
+assert grouped(henry, command("40 Henry Street, I'll have Henry Street Command", address='40 Henry Street'), 24) == ('a', None)
+print('PASS: a street command joins the incident on its street')
+
 # --- per-category scores ---
 scores = category_scores([('medical', 'medical'), ('medical', 'other'), (None, 'other'), ([None, 'medical'], None), ('any', 'fire')])
 assert scores['medical'] == dict(labeled=2, found=1, returned=1, wrong=0)

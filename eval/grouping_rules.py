@@ -36,6 +36,27 @@ def names_street(key):
     return any(w not in ('n', 's', 'e', 'w', 'northbound', 'southbound', 'eastbound', 'westbound') for w in key.split()[1:])
 
 
+def names_command(text, address):
+    """Whether a call names the command on an address's street: "Henry Street Command" for 11 Henry Street."""
+    words = [[_SUFFIX.get(w, w) for w in re.findall(r'[a-z0-9]+', (t or '').lower().replace("'", ''))]
+             for t in (text, (address or '').split(',')[0])]
+    said, street = words
+    while street and street[0][0].isdigit():
+        street = street[1:]
+    n = len(street)
+    return n > 1 and any(said[i:i + n] == street and said[i + n] == 'command' and (i == 0 or said[i - 1] not in ('n', 's', 'e', 'w'))
+                         for i in range(len(said) - n))
+
+
+def gives_other_number(call, mine, other):
+    a = address_key(mine.get('address'))
+    b = address_key(other.get('matchedAddress')) or address_key(other.get('address'))
+    if not a or not b:
+        return False
+    (number, street), (other_number, other_street) = a.split(' ', 1), b.split(' ', 1)
+    return street == other_street and number != other_number and number in re.findall(r'[a-z0-9]+', call['transcription'].lower())
+
+
 EVENTS = {
     'medical': r"medical|medic|emd|sick|unconscious|unresponsive|breathing|chest pain|cardiac|cpr|overdose|seizure|stroke|"
                r"fall|fell|fallen|injur\w*|bleeding|cutting|suicid\w*|patient|mental|detox|scratched|bitten|lift assist",
@@ -110,6 +131,16 @@ def current(calls, call, insights):
 
 def new(calls, call, insights):
     mine = insights[call['id']]
+    at = parse_time(call['timestamp'])
+    commands = [(gap, row['id'], other) for gap, row, other in _candidates(calls, call, insights, SAME_ADDRESS, ungrouped=True)
+                if row['alphaTag'] == call['alphaTag'] and parse_time(row['timestamp']) <= at
+                and any(names_command(call['transcription'], other.get(k)) for k in ('matchedAddress', 'address'))
+                and not gives_other_number(call, mine, other)]
+    if commands:
+        _, row_id, other = min(commands, key=lambda c: c[0])
+        other['incidentId'] = other.get('incidentId') or row_id
+        mine.update(isIncident=1, incidentId=other['incidentId'])
+        return
     if not mine.get('isIncident'):
         return
     if mine.get('relatedCallId'):
